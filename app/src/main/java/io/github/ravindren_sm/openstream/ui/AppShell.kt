@@ -965,8 +965,11 @@ fun AppShell(store: SettingsStore, session: PortalSession, onExit: () -> Unit) {
     LaunchedEffect(inPlayer) {
         if (inPlayer) {
             PosterLoader.clearCache()
-            if (routeBeforePlayer[0] != Route.MOVIES) moviesState.release()
-            if (routeBeforePlayer[0] != Route.SHOWS) showsState.release()
+            // Keep the list of any tab the viewer will come back to: the one a player was opened from, and the tab under a movie or
+            // show page (Movies > title > Play still needs the Movies list: the player reads the title from it). Only the other is dropped.
+            val below = stack.frames.map { it.route }.toSet() + listOfNotNull(routeBeforePlayer[0])
+            if (Route.MOVIES !in below) moviesState.release()
+            if (Route.SHOWS !in below) showsState.release()
             System.gc()
         } else { delay(800); statsTick++ }
     }
