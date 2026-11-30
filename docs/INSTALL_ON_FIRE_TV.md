@@ -4,15 +4,15 @@ Cindercast is a Stalker / Ministra (MAG) client for the Fire TV. It does **not**
 you need your own subscription and the two things your provider gives you: a **portal address** and the **MAC address**
 registered for your device. Use it only with a service you are entitled to.
 
-**What the file is:** `Cindercast-0.1.2.apk`, version 0.1.2 (build 3), about 2.8 MB, signed with the project's release key.
+**What the file is:** `Cindercast-0.1.3.apk`, version 0.1.3 (build 4), about 2.8 MB, signed with the project's release key.
 
 SHA-256 (check that your copy is the same file):
 
 ```text
-8b6c302af31624b53a3674a5867387b47d5492c2dd8c623e1db821e6d0bbce7e
+63e71b1a1565b455de7b614d2f3ff735f91c1fae1fe85a8d70293bb16bd41f04
 ```
 
-On a Mac or Linux: `shasum -a 256 Cindercast-0.1.2.apk`. On Windows (PowerShell): `Get-FileHash Cindercast-0.1.2.apk`.
+On a Mac or Linux: `shasum -a 256 Cindercast-0.1.3.apk`. On Windows (PowerShell): `Get-FileHash Cindercast-0.1.3.apk`.
 
 ## What you need
 
@@ -25,7 +25,7 @@ On a Mac or Linux: `shasum -a 256 Cindercast-0.1.2.apk`. On Windows (PowerShell)
 ## Option A: with the Downloader app (no computer needed)
 
 1. Install **Downloader** (orange icon) from the Amazon Appstore on the Fire TV, open it, and allow it to access files if asked.
-2. In Downloader's address box, type the link you were sent for `Cindercast-0.1.2.apk` and choose Go. (A link from Dropbox
+2. In Downloader's address box, type the link you were sent for `Cindercast-0.1.3.apk` and choose Go. (A link from Dropbox
    must end in `?dl=1`; a Google Drive link must be a direct-download link. If the link does not download, ask whoever sent
    it for another.)
 3. When the download finishes, choose **Install**, then **Done** (not Open yet), then **Delete** to remove the file.
@@ -39,7 +39,7 @@ On a Mac or Linux: `shasum -a 256 Cindercast-0.1.2.apk`. On Windows (PowerShell)
 
    ```bash
    adb connect <FIRETV_IP>:5555
-   adb install Cindercast-0.1.2.apk
+   adb install Cindercast-0.1.3.apk
    ```
 
 3. Accept the **Allow USB debugging?** prompt on the TV (tick "Always allow"). Run the install again if it asked first.
