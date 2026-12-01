@@ -25,3 +25,13 @@ StbEmu not running. Read only through the focus dump, uiautomator text and the r
 It was on a team channel ("NFL: CAROLINA PANTHERS") whose guide is empty. The search skips team channels with no guide
 (they say "No details available" all week), so a game on one is never listed. Open question: list the team channels in the
 NFL tab anyway, with the live preview showing which carry a game.
+
+## Second version (18:21–18:30)
+- The first version stalled again after about 5 minutes: 4 stalls in 2 minutes. The reserve showed why: playback that started
+  24.5 s from the newest end was at it 5 minutes later. The provider adds about 5 % less video than real time passes, so a
+  player at normal speed reaches the edge whatever its start. Fixing the speed at 1 had also switched Media3's live speed
+  control off.
+- Now live channels may play down to 0.95x (pitch kept), never faster than 1x. On the TV: the whole window (21-25 s) was
+  downloaded within 2 s of opening; over the next 3.5 minutes the reserve stayed between 20 and 26 s, with no stalls.
+- Team channels: Sports > NFL lists them under the games ("NFL: ARIZONA CARDINALS" ... ); the preview played the focused one,
+  and Select on "NFL: CAROLINA PANTHERS" opened it full screen.
