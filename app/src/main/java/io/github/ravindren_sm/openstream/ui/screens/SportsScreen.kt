@@ -237,11 +237,12 @@ private fun GamesPane(
     LaunchedEffect(more) {
         if (more > 0 && connected && allGenres.isNotEmpty()) withContext(Dispatchers.IO) { search.extend(allGenres) }
     }
-    val updated = if (search.finishedAt > 0) "Updated ${timeText(context, search.finishedAt / 1000)}" else ""
+    val updated = if (search.finishedAt > 0) "Updated ${dayAndTime(context, search.finishedAt / 1000, nowSec)}" else ""
     val lastFull = if (search.finishedAt > 0) " · last full check ${dayAndTime(context, search.finishedAt / 1000, nowSec)}" else ""
     val status = when {
-        search.stale(nowSec) && !connected -> "Waiting for the portal connection…$lastFull"
-        search.stale(nowSec) -> "Looking for games in the guides: ${search.current.ifBlank { "…" }} · ${search.checked} of ${search.queued} channels$lastFull"
+        (search.stale(nowSec) || search.progressive) && !connected -> "Waiting for the portal connection…$lastFull"
+        // A fresh search (nothing saved was still on): what it has found so far is shown as it comes.
+        search.stale(nowSec) || search.progressive -> "Looking for games in the guides: ${search.current.ifBlank { "…" }} · ${search.checked} of ${search.queued} channels$lastFull"
         search.running -> "$updated · checking again in the background (${search.checked} of ${search.queued} channels)"
         else -> "$updated · from the guides of ${if (search.extended) "the sports and network channels" else "the league groups, the US and Canadian networks, ESPN, Paramount+, Peacock, DAZN and Sky Sports"}"
     }

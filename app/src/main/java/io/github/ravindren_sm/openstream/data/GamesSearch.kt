@@ -80,7 +80,8 @@ class GamesSearch(
      * saved was still on (the last finished pass is so old that every programme in it has ended). Keeping such a list until the
      * pass finishes would show an empty page for minutes; a run once showed a five-day-old, all-ended list as "no games".
      */
-    private var progressive = false
+    var progressive: Boolean by mutableStateOf(false)
+        private set
 
     /** Time for a new pass: none has finished, or the last one is older than [everyMillis]. */
     fun due(everyMillis: Long = REFRESH_MILLIS, nowMillis: Long = System.currentTimeMillis()) = finishedAt == 0L || nowMillis - finishedAt >= everyMillis
