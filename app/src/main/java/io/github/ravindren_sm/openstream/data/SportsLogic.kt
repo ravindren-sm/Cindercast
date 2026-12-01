@@ -72,6 +72,16 @@ object SportsLogic {
     /** Channels whose own name says NFL (NFL Network, NFL RedZone, an "NFL Sunday Ticket" feed) are listed whatever is on. */
     fun isNflChannel(name: String): Boolean = hasAny(name, listOf("NFL", "REDZONE"))
 
+    /**
+     * A team's own channel ("NFL: CAROLINA PANTHERS"): named NFL and a team, not RedZone. The provider gives these no guide
+     * ("No details available" all week, also while a game is on), so the guide search never lists them; the NFL tab lists
+     * them in a section of their own and the live preview shows which carry a game.
+     */
+    fun isTeamChannel(name: String): Boolean {
+        val w = words(name)
+        return "NFL" in w && "REDZONE" !in w && TEAMS.any { it in w }
+    }
+
     /** The 32 teams' nicknames. Several are shared with teams in other leagues, see [AMBIGUOUS]. */
     private val TEAMS = listOf(
         "Bills", "Dolphins", "Patriots", "Jets", "Ravens", "Bengals", "Browns", "Steelers", "Texans", "Colts", "Jaguars", "Titans",

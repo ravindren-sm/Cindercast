@@ -74,6 +74,37 @@ class SportsState(private val catalog: LiveCatalog, loader: GuideLoader, saveGam
     val railState = LazyListState()
     val listState = LazyListState()
 
+    /** The NFL team channels, one per team (quality copies dropped), by name; empty until [loadTeamChannels] has run. */
+    var teamChannels: List<LiveChannel> by mutableStateOf(emptyList())
+        private set
+    private var teamChannelsLoaded = false
+
+    /**
+     * Reads the team channels once per app run: every channel of the groups named NFL ("SPORTS | NFL"), or, with no such group,
+     * the portal's name search for "NFL". A few page requests; blocks, so call it from a background coroutine.
+     */
+    fun loadTeamChannels(genres: List<LiveGenre>) {
+        if (teamChannelsLoaded) return
+        /** Every page of one listing, or null when a page could not be read. */
+        fun readAll(fetch: (Int) -> CatalogResult<io.github.ravindren_sm.openstream.provider.LiveChannelPage>): List<LiveChannel>? {
+            val out = ArrayList<LiveChannel>()
+            for (page in 1..20) {
+                when (val r = fetch(page)) {
+                    is CatalogResult.Ok -> { out += r.value.items; if (!r.value.hasMore(out.size) || r.value.items.isEmpty()) break }
+                    is CatalogResult.Failed -> return null
+                }
+            }
+            return out
+        }
+        val groups = genres.filter { it.id != LiveCatalog.ALL_ID && SportsLogic.isNflChannel(it.title) }
+        val lists = if (groups.isNotEmpty()) groups.map { g -> readAll { p -> catalog.channels(g.id, p) } } else listOf(readAll { p -> catalog.search("NFL", p) })
+        teamChannels = lists.filterNotNull().flatten().filter { SportsLogic.isTeamChannel(it.name) }
+            .distinctBy { SportsLogic.channelKey(it.name) }
+            .sortedBy { SportsLogic.channelKey(it.name) }
+        // A failed read (no connection yet) is tried again the next time the tab is shown.
+        teamChannelsLoaded = lists.none { it == null }
+    }
+
     /** Shows rail entry [index]: a live group's channels, or a league's games. On-demand entries are opened by the shell. */
     fun select(index: Int, entry: SportsEntry) {
         selected = index
@@ -249,6 +280,12 @@ private fun GamesPane(
     Text(status, style = Tokens.Body, color = Tokens.TextSecondary, maxLines = 2, modifier = Modifier.padding(bottom = Spacing.S1))
     val list = remember(search.listings, nowSec, league) { Leagues.forLeague(search.current(nowSec), league) }
     val channels = list.map { it.channel }
+    // NFL: the team channels, listed under the games whatever their guide says (they have none). Their rows continue the
+    // games' row numbering, so focus ids and the list's item indexes stay the same.
+    LaunchedEffect(league, connected, allGenres.size) {
+        if (league == League.NFL && connected && allGenres.isNotEmpty()) withContext(Dispatchers.IO) { state.loadTeamChannels(allGenres) }
+    }
+    val teams = if (league == League.NFL) state.teamChannels else emptyList()
     var previewed: LiveChannel? by remember(league) { mutableStateOf(null) }
     // Games are sorted to the top as they are found. A lazy list keeps its first visible row in place when rows are added
     // above it, which would push the new games off the top, so stay at the top until the viewer moves into the results.
@@ -259,7 +296,7 @@ private fun GamesPane(
     Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(Spacing.S3)) {
     LazyColumn(
         state = state.listState, verticalArrangement = Arrangement.spacedBy(Spacing.S1),
-        modifier = Modifier.weight(1f).fillMaxHeight().enterAt(memory) { if (list.isEmpty()) SPORTS_MORE_ID else sportsRowFocusId(state.listState.firstVisibleItemIndex) },
+        modifier = Modifier.weight(1f).fillMaxHeight().enterAt(memory) { if (list.isEmpty() && teams.isEmpty()) SPORTS_MORE_ID else sportsRowFocusId(state.listState.firstVisibleItemIndex.coerceAtMost(list.size + teams.size - 1)) },
     ) {
         itemsIndexed(list, key = { _, l -> "${l.channel.id}:${l.programme?.startSec}" }) { i, l ->
             val heading = when {
@@ -290,6 +327,27 @@ private fun GamesPane(
                     }
                 }
             }
+            }
+        }
+        itemsIndexed(teams, key = { _, c -> "team:${c.id}" }) { j, ch ->
+            val i = list.size + j
+            Column {
+                if (j == 0) {
+                    Text("Team channels", style = Tokens.TitleMedium, color = Tokens.TextPrimary, modifier = Modifier.padding(top = if (i == 0) 0.dp else Spacing.S2))
+                    Text(
+                        "The provider gives these no guide, so a game on one is not listed above. Move down the list: the picture on the right shows which have a game on.",
+                        style = Tokens.Body, color = Tokens.TextSecondary, modifier = Modifier.padding(bottom = Spacing.S1),
+                    )
+                }
+                OsFocusable(
+                    id = sportsRowFocusId(i), memory = memory, variant = FocusVariant.ROW, modifier = Modifier.fillMaxWidth(), onSelect = { onOpenChannel(teams, j) },
+                    onFocusChange = { f -> if (f) previewed = ch else if (previewed?.id == ch.id) previewed = null },
+                ) { _ ->
+                    Row(Modifier.fillMaxWidth().height(72.dp).padding(horizontal = Spacing.S2), verticalAlignment = Alignment.CenterVertically) {
+                        Text(ch.number, style = Tokens.Mono, color = Tokens.TextSecondary, maxLines = 1, modifier = Modifier.width(120.dp))
+                        Text(PortalText.decodeEntities(ch.name), style = Tokens.BodyLarge, color = Tokens.TextPrimary, maxLines = 1)
+                    }
+                }
             }
         }
         if (search.finishedAt > 0L && !search.running && !search.extended) item(key = "more") {

@@ -136,6 +136,11 @@ class PlayerDiagnostics(
         sink("audio: ${format.sampleMimeType} ${format.codecs ?: ""} ${format.channelCount}ch ${format.sampleRate}Hz")
     }
 
+    /** After each piece of video: the reserve, so its trend over a game shows (is playback drifting to the live edge?). */
+    override fun onLoadCompleted(eventTime: AnalyticsListener.EventTime, info: LoadEventInfo, data: MediaLoadData) {
+        if (data.dataType == androidx.media3.common.C.DATA_TYPE_MEDIA && data.trackType != androidx.media3.common.C.TRACK_TYPE_AUDIO) sink("segment " + reserve(eventTime))
+    }
+
     override fun onLoadError(eventTime: AnalyticsListener.EventTime, info: LoadEventInfo, data: MediaLoadData, error: IOException, wasCanceled: Boolean) {
         sink("load error: ${describe(error)}")
     }

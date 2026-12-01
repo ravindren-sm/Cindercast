@@ -122,24 +122,28 @@ internal fun createStreamPlayer(context: Context, preview: Boolean = false): Exo
 
 /**
  * A live channel's media item in "steady" mode: play from the oldest part of the provider's live window instead of near its
- * newest end, and never speed up to catch up.
+ * newest end, never faster than normal, and slightly slower (down to [STEADY_LIVE_MIN_SPEED]) while closer to the newest end
+ * than that.
  *
- * Why: the provider publishes a new piece of video (a segment of about 7 s) at a time and sometimes a few seconds late. A
- * player near the newest end then runs dry and stalls ("rebuffering"). Starting at the oldest segment keeps the whole window
- * (about 22 s on this provider) downloaded ahead, so a late segment is absorbed. The cost is that much more delay, which is
- * small next to the provider's own delay (about two minutes behind the broadcast).
+ * Why: the provider publishes a new piece of video (a segment of about 8 s) at a time, sometimes a few seconds late, and on
+ * the 2026-11-30 run it added less video than real time passed (about 5 % short: playback that started 24.5 s from the newest
+ * end was at it 5 minutes later). A player at normal speed then reaches the newest end whatever its start, and stalls each
+ * time a segment is late. Starting at the window's start gives the largest reserve; playing up to 5 % slower (Media3 keeps
+ * the pitch) keeps it from running down. The cost is more delay, small next to the provider's own (a minute or two).
  *
  * How: Media3 limits a requested target offset to the live window, so a very large target means "the start of the window"
  * (see HlsMediaSource: the target is constrained to the window, then the start snaps to a segment boundary). It applies on
  * start and on every return to live (seekToDefaultPosition: recovery, coming back to the app, skipping forward past live).
- * Speeds fixed at 1 stop Media3 from slowly playing faster to close the gap.
+ * Media3's live speed control (DefaultLivePlaybackSpeedControl) then plays slower in proportion to how far playback is ahead
+ * of that target, within [min, max]. A max of 1 means it never speeds up. (Min and max both 1 switch the control off, which
+ * is what the first version did, and it stalled.)
  */
 internal fun steadyLiveItem(url: String): MediaItem = MediaItem.Builder()
     .setUri(url)
     .setLiveConfiguration(
         MediaItem.LiveConfiguration.Builder()
             .setTargetOffsetMs(STEADY_LIVE_TARGET_OFFSET_MS)
-            .setMinPlaybackSpeed(1f)
+            .setMinPlaybackSpeed(STEADY_LIVE_MIN_SPEED)
             .setMaxPlaybackSpeed(1f)
             .build(),
     )
@@ -147,6 +151,9 @@ internal fun steadyLiveItem(url: String): MediaItem = MediaItem.Builder()
 
 /** Larger than any live window, so Media3 clamps it to the window's start (see [steadyLiveItem]). */
 internal const val STEADY_LIVE_TARGET_OFFSET_MS = 60 * 60_000L
+
+/** The slowest a live channel plays to keep its reserve: 5 % slower, hard to notice, with the pitch kept. */
+internal const val STEADY_LIVE_MIN_SPEED = 0.95f
 
 private sealed interface Phase {
     data object Resolving : Phase

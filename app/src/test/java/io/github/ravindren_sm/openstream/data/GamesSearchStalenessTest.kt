@@ -40,3 +40,13 @@ class GamesSearchStalenessTest {
         assertTrue(s.due(nowMillis = 1_000_000 + GamesSearch.REFRESH_MILLIS))
     }
 }
+
+class TeamChannelTest {
+    @Test fun teamChannelsAreNflPlusATeam() {
+        assertTrue(SportsLogic.isTeamChannel("NFL: CAROLINA PANTHERS 4K"))
+        assertTrue(SportsLogic.isTeamChannel("NFL: SAN FRANCISCO 49ERS"))
+        assertFalse(SportsLogic.isTeamChannel("NFL: REDZONE 4K"))
+        assertFalse(SportsLogic.isTeamChannel("NFL NETWORK"))
+        assertFalse(SportsLogic.isTeamChannel("FLORIDA PANTHERS"))   // the NHL team: no NFL in the name
+    }
+}
