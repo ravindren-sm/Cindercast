@@ -488,7 +488,7 @@ fun AppShell(store: SettingsStore, session: PortalSession, onExit: () -> Unit) {
             // (a run once lost its pass that way: the viewer started a game inside that minute).
             if (nflGenres.isEmpty()) { delay(2_000); continue }
             val games = sportsState.games
-            if ((games.running || games.due(GAMES_REFRESH_MILLIS)) && nflGenres.isNotEmpty()) withContext(Dispatchers.IO) { games.refresh(nflGenres) }
+            if ((games.running || games.due()) && nflGenres.isNotEmpty()) withContext(Dispatchers.IO) { games.refresh(nflGenres) }
             delay(60_000)
         }
     }
@@ -1029,4 +1029,3 @@ fun AppShell(store: SettingsStore, session: PortalSession, onExit: () -> Unit) {
 }
 
 /** How often the background games search reads the guides again. */
-private const val GAMES_REFRESH_MILLIS = 60 * 60_000L

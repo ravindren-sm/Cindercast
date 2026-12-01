@@ -102,12 +102,15 @@ internal fun createStreamPlayer(context: Context, preview: Boolean = false): Exo
     val dataSource = OkHttpDataSource.Factory(client).setUserAgent("AndroidXMedia3/${MediaLibraryInfo.VERSION}")
     // If a hardware decoder fails, try the next one (a software decoder) before giving up.
     val renderers = DefaultRenderersFactory(context).setEnableDecoderFallback(true)
-    // A smaller buffer than Media3's default (50 s and up to about 50 MB for 1080p): this stick has little memory to spare, and a
-    // few seconds' margin is enough on a steady connection. Bytes decide before time, so the cap holds for high-bitrate streams.
+    // Up to 50 s or 40 MB ahead (Media3's default is 50 s with no byte cap). Bytes decide before time, so the cap holds for
+    // high-bitrate streams. 40 MB is about a minute of a 5 Mbps channel and fits easily: the app's Java heap limit on the
+    // target stick is 192 MB, of which it uses about 50 MB, and the health log has never shown the system low on memory. Films
+    // and episodes fill it; a live channel can only buffer what the provider's playlist holds (about 22 s), see
+    // [steadyLiveItem]. The earlier cap (14 MB) was less than one live window of a 5.5 Mbps channel.
     // A preview inset gets a much smaller buffer (it plays muted in a small box and is dropped as soon as focus moves on).
     val load = androidx.media3.exoplayer.DefaultLoadControl.Builder()
-        .apply { if (preview) setBufferDurationsMs(2_500, 6_000, 1_000, 2_000) else setBufferDurationsMs(10_000, 25_000, 2_500, 5_000) }
-        .setTargetBufferBytes(if (preview) 4 * 1024 * 1024 else 14 * 1024 * 1024)
+        .apply { if (preview) setBufferDurationsMs(2_500, 6_000, 1_000, 2_000) else setBufferDurationsMs(15_000, 50_000, 2_500, 5_000) }
+        .setTargetBufferBytes(if (preview) 4 * 1024 * 1024 else 40 * 1024 * 1024)
         .setPrioritizeTimeOverSizeThresholds(false)
         .build()
     return ExoPlayer.Builder(context, renderers)
@@ -116,6 +119,34 @@ internal fun createStreamPlayer(context: Context, preview: Boolean = false): Exo
         .build()
         .also { p -> PlayerHooks.newAnalyticsListeners().forEach { p.addAnalyticsListener(it) } }
 }
+
+/**
+ * A live channel's media item in "steady" mode: play from the oldest part of the provider's live window instead of near its
+ * newest end, and never speed up to catch up.
+ *
+ * Why: the provider publishes a new piece of video (a segment of about 7 s) at a time and sometimes a few seconds late. A
+ * player near the newest end then runs dry and stalls ("rebuffering"). Starting at the oldest segment keeps the whole window
+ * (about 22 s on this provider) downloaded ahead, so a late segment is absorbed. The cost is that much more delay, which is
+ * small next to the provider's own delay (about two minutes behind the broadcast).
+ *
+ * How: Media3 limits a requested target offset to the live window, so a very large target means "the start of the window"
+ * (see HlsMediaSource: the target is constrained to the window, then the start snaps to a segment boundary). It applies on
+ * start and on every return to live (seekToDefaultPosition: recovery, coming back to the app, skipping forward past live).
+ * Speeds fixed at 1 stop Media3 from slowly playing faster to close the gap.
+ */
+internal fun steadyLiveItem(url: String): MediaItem = MediaItem.Builder()
+    .setUri(url)
+    .setLiveConfiguration(
+        MediaItem.LiveConfiguration.Builder()
+            .setTargetOffsetMs(STEADY_LIVE_TARGET_OFFSET_MS)
+            .setMinPlaybackSpeed(1f)
+            .setMaxPlaybackSpeed(1f)
+            .build(),
+    )
+    .build()
+
+/** Larger than any live window, so Media3 clamps it to the window's start (see [steadyLiveItem]). */
+internal const val STEADY_LIVE_TARGET_OFFSET_MS = 60 * 60_000L
 
 private sealed interface Phase {
     data object Resolving : Phase
@@ -246,7 +277,7 @@ fun LivePlayerScreen(
         when (val link = withContext(Dispatchers.IO) { playback.resolve(channel) }) {
             is StreamLink.Failed -> phase = Phase.Failed(link.message)
             is StreamLink.Ok -> {
-                player.setMediaItem(MediaItem.fromUri(link.url))
+                player.setMediaItem(steadyLiveItem(link.url))
                 player.prepare()
                 player.playWhenReady = true
                 phase = Phase.Playing

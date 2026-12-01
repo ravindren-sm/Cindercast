@@ -83,6 +83,25 @@ class PlayerDiagnostics(
         }
         sink("player state: $name")
         metrics.onState(state)?.let(sink)
+        if (state == Player.STATE_BUFFERING || state == Player.STATE_READY) sink(reserve(eventTime))
+    }
+
+    /**
+     * How much is downloaded ahead of the playhead ("ahead"), and for a live stream how far the playhead is from the newest
+     * end of the window ("toEdge", the most that could be ahead) and the window's length. Numbers only. A stall with a small
+     * toEdge means playback sat near the live edge; a small ahead with a large toEdge means loading fell behind.
+     */
+    private fun reserve(eventTime: AnalyticsListener.EventTime): String {
+        val ahead = eventTime.totalBufferedDurationMs
+        // The "current" fields: the window-relative position (the event fields are period-relative, which for live HLS
+        // grows from the first playlist's start).
+        val timeline = eventTime.currentTimeline
+        if (timeline.isEmpty) return "reserve: ahead=${ahead}ms"
+        val w = androidx.media3.common.Timeline.Window()
+        timeline.getWindow(eventTime.currentWindowIndex.coerceIn(0, timeline.windowCount - 1), w)
+        if (!w.isLive() || w.durationMs == androidx.media3.common.C.TIME_UNSET) return "reserve: ahead=${ahead}ms"
+        val toEdge = w.durationMs - eventTime.currentPlaybackPositionMs
+        return "reserve: ahead=${ahead}ms toEdge=${toEdge}ms window=${w.durationMs}ms target=${w.liveConfiguration?.targetOffsetMs}"
     }
 
     private var lastWindowNote = ""

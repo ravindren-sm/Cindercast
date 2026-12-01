@@ -75,11 +75,18 @@ class GamesSearch(
     private val groupChannels = HashMap<String, List<LiveChannel>>()
     private var found: List<SportsLogic.NflListing> = emptyList()
 
-    /** True when nothing has been shown yet: results then appear as they are found. */
-    private val progressive get() = listings.isEmpty() && finishedAt == 0L
+    /**
+     * True when results should appear as they are found: on the very first pass, and on a pass that started when nothing
+     * saved was still on (the last finished pass is so old that every programme in it has ended). Keeping such a list until the
+     * pass finishes would show an empty page for minutes; a run once showed a five-day-old, all-ended list as "no games".
+     */
+    private var progressive = false
 
     /** Time for a new pass: none has finished, or the last one is older than [everyMillis]. */
-    fun due(everyMillis: Long, nowMillis: Long = System.currentTimeMillis()) = finishedAt == 0L || nowMillis - finishedAt >= everyMillis
+    fun due(everyMillis: Long = REFRESH_MILLIS, nowMillis: Long = System.currentTimeMillis()) = finishedAt == 0L || nowMillis - finishedAt >= everyMillis
+
+    /** True when the saved results are no use (none yet, or every programme in them has ended): the screen says so. */
+    fun stale(now: Long = nowSec()): Boolean = finishedAt == 0L || current(now).isEmpty()
 
     /** The listings at [now]: ended programmes dropped, the ones on now marked live. */
     fun current(now: Long = nowSec()): List<SportsLogic.NflListing> = SportsLogic.order(
@@ -97,7 +104,11 @@ class GamesSearch(
         // Two callers can queue on the lock (the background loop, and Sports opened before any result): the second one finds
         // a pass that has just finished and does nothing.
         if (!running && finishedAt != 0L && System.currentTimeMillis() - finishedAt < 60_000) return@withLock
-        if (!running) { seenKeys.clear(); groupChannels.clear(); found = emptyList(); checked = 0; queued = 0; extended = false }
+        if (!running) {
+            seenKeys.clear(); groupChannels.clear(); found = emptyList(); checked = 0; queued = 0; extended = false
+            progressive = finishedAt == 0L || current().isEmpty()
+            if (progressive) listings = emptyList()
+        }
         running = true
         current = "channels named NFL"
         checkAll(searchByName("NFL"))
@@ -121,7 +132,7 @@ class GamesSearch(
 
     private fun finish() {
         listings = SportsLogic.order(found)
-        current = ""; running = false; finishedAt = System.currentTimeMillis()
+        current = ""; running = false; progressive = false; finishedAt = System.currentTimeMillis()
         save(encode(listings, finishedAt))
     }
 
@@ -183,6 +194,9 @@ class GamesSearch(
     }
 
     companion object {
+        /** How old the last finished pass may be before a new one runs (the guides reach only a few hours ahead). */
+        const val REFRESH_MILLIS = 60 * 60_000L
+
         private val json = Json { ignoreUnknownKeys = true }
 
         /** The listings of one league. */

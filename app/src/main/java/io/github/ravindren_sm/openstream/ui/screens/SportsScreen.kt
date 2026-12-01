@@ -227,18 +227,21 @@ private fun GamesPane(
     val search = state.games
     var more by remember { mutableIntStateOf(0) }
     val context = androidx.compose.ui.platform.LocalContext.current
-    // The search normally runs in the background (see the shell). If Sports is opened before any pass has finished and none
-    // is under way (the first minute after start-up), start one here so the viewer is not left waiting.
+    // The search normally runs in the background (see the shell), but only while nothing plays, and it stops when playback
+    // starts. A viewer who goes straight to a channel each time can leave it unfinished for days (a run showed a five-day-old
+    // list). So opening Sports starts or resumes the pass here when the last finished one is over an hour old; this screen
+    // plays nothing full screen. If the background pass is under way this call waits for it and then does nothing.
     LaunchedEffect(connected, allGenres.size) {
-        if (connected && allGenres.isNotEmpty() && search.finishedAt == 0L && !search.running) withContext(Dispatchers.IO) { search.refresh(allGenres) }
+        if (connected && allGenres.isNotEmpty() && (search.running || search.due())) withContext(Dispatchers.IO) { search.refresh(allGenres) }
     }
     LaunchedEffect(more) {
         if (more > 0 && connected && allGenres.isNotEmpty()) withContext(Dispatchers.IO) { search.extend(allGenres) }
     }
     val updated = if (search.finishedAt > 0) "Updated ${timeText(context, search.finishedAt / 1000)}" else ""
+    val lastFull = if (search.finishedAt > 0) " · last full check ${dayAndTime(context, search.finishedAt / 1000, nowSec)}" else ""
     val status = when {
-        search.finishedAt == 0L && !connected -> "Waiting for the portal connection…"
-        search.finishedAt == 0L -> "Looking for games in the guides: ${search.current.ifBlank { "…" }} · ${search.checked} of ${search.queued} channels"
+        search.stale(nowSec) && !connected -> "Waiting for the portal connection…$lastFull"
+        search.stale(nowSec) -> "Looking for games in the guides: ${search.current.ifBlank { "…" }} · ${search.checked} of ${search.queued} channels$lastFull"
         search.running -> "$updated · checking again in the background (${search.checked} of ${search.queued} channels)"
         else -> "$updated · from the guides of ${if (search.extended) "the sports and network channels" else "the league groups, the US and Canadian networks, ESPN, Paramount+, Peacock, DAZN and Sky Sports"}"
     }
@@ -251,7 +254,7 @@ private fun GamesPane(
     LaunchedEffect(list.size, league) {
         if (memory.focusedId?.startsWith("sports-row-") != true) state.listState.scrollToItem(0)
     }
-    if (list.isEmpty() && search.finishedAt > 0L) Text("No ${league.label} games in the guide right now.", style = Tokens.BodyLarge, color = Tokens.TextPrimary, modifier = Modifier.padding(bottom = Spacing.S2))
+    if (list.isEmpty() && search.finishedAt > 0L && !search.running) Text("No ${league.label} games in the guide right now.", style = Tokens.BodyLarge, color = Tokens.TextPrimary, modifier = Modifier.padding(bottom = Spacing.S2))
     Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(Spacing.S3)) {
     LazyColumn(
         state = state.listState, verticalArrangement = Arrangement.spacedBy(Spacing.S1),
@@ -310,3 +313,11 @@ private fun GamesPane(
 
 /** Width of the preview inset beside a channel list (a 16:9 box of this width). */
 private val PREVIEW_WIDTH = 520.dp
+
+/** "8:31 PM" today, otherwise "Wed 8:31 PM" (a stale check can be days old). */
+private fun dayAndTime(context: android.content.Context, sec: Long, nowSec: Long): String {
+    val day = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US)
+    val sameDay = day.format(java.util.Date(sec * 1000)) == day.format(java.util.Date(nowSec * 1000))
+    val time = timeText(context, sec)
+    return if (sameDay) time else java.text.SimpleDateFormat("EEE", java.util.Locale.getDefault()).format(java.util.Date(sec * 1000)) + " " + time
+}
