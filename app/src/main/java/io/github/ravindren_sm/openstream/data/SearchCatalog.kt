@@ -353,8 +353,8 @@ class SearchCatalog(private val session: PortalSession, private val maxPages: In
     }
 
 
-    /** The channel names read so far (empty until the channel list has been downloaded). */
-    fun cachedChannelNames(): List<String> = channelCache?.map { it.name }.orEmpty()
+    /** The channels read so far (empty until the channel list has been downloaded). */
+    fun cachedChannels(): List<LiveChannel> = channelCache.orEmpty()
 
     /** The other quality versions of [current] (see [ChannelVersions]); null if the channel list could not be read. Blocking. */
     fun versionsOf(current: LiveChannel): List<LiveChannel>? = allChannels()?.let { ChannelVersions.of(current, it) }

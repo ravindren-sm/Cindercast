@@ -251,7 +251,7 @@ class KidsSearchPolicyTest {
         val scope = CoroutineScope(job + Dispatchers.Unconfined)
         try {
             val favs = FavoritesState(repo, { profile.id }, scope)
-            val sources = SearchSources(repo, favs, db.catalogIndex()) { listOf("Toy Channel") }
+            val sources = SearchSources(repo, favs, db.catalogIndex()) { listOf(io.github.ravindren_sm.openstream.provider.LiveChannel("c1", "1", "Toy Channel", null)) }
 
             val emptyRes = sources.suggestions(
                 profile.id,

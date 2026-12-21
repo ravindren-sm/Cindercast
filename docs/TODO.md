@@ -114,8 +114,9 @@ info banner and mini channel list, a time-grid guide, themes, transitions, strea
 - Docs review before the next public push (provider detail must stay out of the public tree).
 
 ## Found 2026-11-24 and 2026-11-25 (open)
-- Launcher tile: Fire OS shows a plain navy tile although the banner in the APK is correct (xhdpi, standard TV size). Cause unknown;
-  the launcher caches the tile and `pm clear` on the launcher is refused (protected package). Retry after a reboot or a version bump.
+- Launcher tile: Fire OS still shows a plain navy tile although the banner in the APK is correct. Likely cause (2026-12-21): the first test
+  build's banner was a plain navy rectangle, and the launcher appears to have kept it. App updates and version bumps did not refresh it. The stick
+  had not been restarted since before the Cindercast artwork was added (2026-11-25); try a restart next, then clearing the Appstore app's cache.
 - Profiles manager: the new Back button has not been checked on the TV (it needs the household PIN).
 - Live preview inset (Sports lists): not stress-tested (fast zapping, Back during preview, low memory).
 - Soccer titles that carry no team names are listed under Shows instead of games; the title rule needs a look at real examples.

@@ -208,7 +208,7 @@ fun MultiViewScreen(
     }
 
     val requester = remember { memory.requesterFor(MULTIVIEW_SURFACE_ID) }
-    DisposableEffect(Unit) { onDispose { memory.release(MULTIVIEW_SURFACE_ID) } }
+    DisposableEffect(Unit) { memory.retain(MULTIVIEW_SURFACE_ID, requester); onDispose { memory.release(MULTIVIEW_SURFACE_ID) } }
 
     val pickerChannels = remember(channels, state.leftChannel, state.rightChannel) {
         channels.ifEmpty { listOfNotNull(state.leftChannel, state.rightChannel).distinctBy { it.id } }

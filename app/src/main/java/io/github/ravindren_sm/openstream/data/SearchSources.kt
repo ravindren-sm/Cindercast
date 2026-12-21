@@ -1,9 +1,15 @@
 package io.github.ravindren_sm.openstream.data
 
+import io.github.ravindren_sm.openstream.profiles.FavoriteItems
 import io.github.ravindren_sm.openstream.profiles.FavoritesState
+import io.github.ravindren_sm.openstream.profiles.Kinds
 import io.github.ravindren_sm.openstream.profiles.ProfileRepository
 import io.github.ravindren_sm.openstream.profiles.db.CatalogIndexDao
 import io.github.ravindren_sm.openstream.profiles.db.CatalogTitleEntity
+import io.github.ravindren_sm.openstream.profiles.db.FavoriteEntity
+import io.github.ravindren_sm.openstream.profiles.db.HistoryEntity
+import io.github.ravindren_sm.openstream.provider.LiveChannel
+import io.github.ravindren_sm.openstream.provider.VodItem
 
 /**
  * Gathers the text the device already has for [SuggestionEngine]: the profile's recent searches, favorites and watch
@@ -13,7 +19,7 @@ class SearchSources(
     private val repo: ProfileRepository,
     private val favorites: FavoritesState,
     private val index: CatalogIndexDao,
-    private val channelNames: () -> List<String>,
+    private val channels: () -> List<LiveChannel>,
 ) {
     suspend fun suggestions(
         profileId: Long,
@@ -32,17 +38,41 @@ class SearchSources(
         val policy = ContentPolicy(kids = kids, allowedCategoryIds = effectiveAllowed, hiddenCategoryIds = hiddenCategoryIds)
         val q = SearchRanking.normalize(query)
         val sources = mutableMapOf<SuggestionSource, List<String>>()
+        var favs: List<FavoriteEntity> = emptyList()
+        var watched: List<HistoryEntity> = emptyList()
+        var live: List<LiveChannel> = emptyList()
+        var rows: List<CatalogTitleEntity> = emptyList()
         val recent = if (profileId > 0) repo.recentSearches(profileId, 8) else emptyList()
         sources[SuggestionSource.RECENT] = recent.filter { (kids == null || kids.allowsText(it)) && FilterRules.titleMatchesLanguage(it, languages) }
         if (q.isNotEmpty()) {
-            val favs = favorites.all.map { it.name }
-            val watched = if (profileId > 0) repo.recentlyWatched(profileId, 40).map { it.title } else emptyList()
-            sources[SuggestionSource.FAVORITE] = favs.filter { (kids == null || kids.allowsText(it)) && FilterRules.titleMatchesLanguage(it, languages) }
-            sources[SuggestionSource.WATCHED] = watched.filter { (kids == null || kids.allowsText(it)) && FilterRules.titleMatchesLanguage(it, languages) }
-            sources[SuggestionSource.CHANNEL] = if (kids == null) channelNames().filter { FilterRules.titleMatchesLanguage(it, languages) } else emptyList()      // a Kids profile has no Live TV
-            if (q.length >= 2) sources[SuggestionSource.TITLE] = titlesFor(q, policy, languages)
+            // A Kids profile has no Live TV, so a favorite channel is not offered there either.
+            favs = favorites.all.filter { kids == null || it.kind != Kinds.CHANNEL }
+            watched = if (profileId > 0) repo.recentlyWatched(profileId, 40) else emptyList()
+            live = if (kids == null) channels() else emptyList()
+            sources[SuggestionSource.FAVORITE] = favs.map { it.name }.filter { (kids == null || kids.allowsText(it)) && FilterRules.titleMatchesLanguage(it, languages) }
+            sources[SuggestionSource.WATCHED] = watched.map { it.title }.filter { (kids == null || kids.allowsText(it)) && FilterRules.titleMatchesLanguage(it, languages) }
+            sources[SuggestionSource.CHANNEL] = live.map { it.name }.filter { FilterRules.titleMatchesLanguage(it, languages) }
+            if (q.length >= 2) {
+                rows = titlesFor(q, policy, languages)
+                sources[SuggestionSource.TITLE] = rows.map { it.name }
+            }
         }
-        return SuggestionEngine.suggest(query, sources)
+        val titleGroups by lazy { TitleMerge.group(rows.map { it.toVodItem() }) }
+        return SuggestionEngine.suggest(query, sources).map { s ->
+            val target: SuggestionTarget? = when (s.source) {
+                SuggestionSource.RECENT -> null
+                SuggestionSource.FAVORITE -> favs.firstOrNull { it.name.trim() == s.text }?.let { f ->
+                    if (f.kind == Kinds.CHANNEL) SuggestionTarget.Channel(listOf(FavoriteItems.toChannel(f))) else SuggestionTarget.Title(listOf(FavoriteItems.toVod(f)))
+                }
+                SuggestionSource.WATCHED -> watched.firstOrNull { it.title.trim() == s.text }?.let { SuggestionTarget.Title(listOf(titleOf(it))) }
+                SuggestionSource.CHANNEL -> live.firstOrNull { it.name.trim() == s.text }?.let { c ->
+                    val key = ChannelVersions.key(c.name)
+                    SuggestionTarget.Channel(if (key.isEmpty()) listOf(c) else SearchRanking.groupChannels(live.filter { ChannelVersions.key(it.name) == key }).first().feeds)
+                }
+                SuggestionSource.TITLE -> titleGroups.firstOrNull { g -> g.versions.any { it.name.trim() == s.text } }?.let { SuggestionTarget.Title(it.versions) }
+            }
+            Suggestion(s.text, s.source, target)
+        }
     }
 
     suspend fun suggestions(
@@ -54,7 +84,13 @@ class SearchSources(
     ): List<Suggestion> =
         suggestions(profileId, query, policy.kids, policy.allowedCategoryIds, policy.hiddenCategoryIds, languages, languageCategoryIds)
 
-    private suspend fun titlesFor(q: String, policy: ContentPolicy, languages: Set<String> = emptySet()): List<String> {
+    /** The movie or show behind a watch-history entry (an episode's entry carries its show's id and name). */
+    private fun titleOf(h: HistoryEntity): VodItem {
+        val show = h.kind == Kinds.EPISODE
+        return VodItem(h.titleId, h.title, isSeries = show, isSeason = false, isEpisode = false, cmd = h.playCmd.takeIf { !show }, episodeNumbers = emptyList(), posterUri = h.posterUri)
+    }
+
+    private suspend fun titlesFor(q: String, policy: ContentPolicy, languages: Set<String> = emptySet()): List<CatalogTitleEntity> {
         val allowed = policy.allowedCategoryIds
         if (allowed != null && allowed.isEmpty()) return emptyList()
         val esc = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
@@ -67,7 +103,7 @@ class SearchSources(
             policy.passesCategory(row.categoryId) &&
                 FilterRules.titleMatchesLanguage(row.name, languages) &&
                 (kids == null || kids.allows(row.name, row.age, row.genres, row.id))
-        }.sortedBy { if (it.nameKey.startsWith(q)) 0 else 1 }.take(MAX_TITLE_ROWS).map { it.name }
+        }.sortedBy { if (it.nameKey.startsWith(q)) 0 else 1 }.take(MAX_TITLE_ROWS)
     }
 
     private companion object {

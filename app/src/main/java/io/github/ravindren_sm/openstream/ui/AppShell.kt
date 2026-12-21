@@ -175,6 +175,7 @@ import io.github.ravindren_sm.openstream.data.LiveMiniPlayerController
 import io.github.ravindren_sm.openstream.data.SleepTimerController
 import io.github.ravindren_sm.openstream.data.SportsReminderLogic
 import io.github.ravindren_sm.openstream.data.StreamHealthRegistry
+import io.github.ravindren_sm.openstream.data.SuggestionTarget
 import io.github.ravindren_sm.openstream.data.TestResult
 import io.github.ravindren_sm.openstream.data.TrackPreferencesStore
 import io.github.ravindren_sm.openstream.data.UpNextResolver
@@ -688,7 +689,7 @@ fun AppShell(
     LaunchedEffect(onSearchRoute, connected, searchCatalog) {
         if (onSearchRoute && connected && !channelsWarm) { withContext(Dispatchers.IO) { searchCatalog.warmChannels() }; channelsWarm = true }
     }
-    val searchSources = remember(portalEpoch, repo, effectiveDb) { SearchSources(repo, favorites, effectiveDb.catalogIndex()) { searchCatalog.cachedChannelNames() } }
+    val searchSources = remember(portalEpoch, repo, effectiveDb) { SearchSources(repo, favorites, effectiveDb.catalogIndex()) { searchCatalog.cachedChannels() } }
     // The title index: opt-in, gentle, runs only while connected and not playing.
     val indexer = remember(portalEpoch, effectiveDb) { TitleIndexer(vodCatalog, effectiveDb.catalogIndex(), appContext.getSharedPreferences("search", android.content.Context.MODE_PRIVATE)) }
     // Saved searches: named searches over the on-device title index (per profile; adult profiles only).
@@ -835,6 +836,29 @@ fun AppShell(
         multiViewLeft = channel
         multiViewChannels = channelList.ifEmpty { liveState.channels.items }
         stack = stack.navigate(Route.MULTI_VIEW, emptyMap(), currentFocusId = memory.focusedId)
+    }
+
+    /**
+     * Opens a movie or show known only from the device's own copy (a suggestion, a saved search), which has no description or
+     * cast: the full entry is fetched first. If the viewer leaves the screen or picks another title meanwhile, it does not open.
+     */
+    var leanTitleJob: kotlinx.coroutines.Job? by remember { mutableStateOf(null) }
+    fun openLeanTitle(item: VodItem, versions: List<VodItem>) {
+        val from = stack.current.route
+        val focusId = memory.focusedId
+        leanTitleJob?.cancel()
+        leanTitleJob = tileScopeForSearch.launch {
+            val full = withContext(Dispatchers.IO) { tagEnricher.enrich(listOf(hydrator.hydrate(item, item.categoryId ?: ""))).first() }
+            if (stack.current.route != from) return@launch
+            detailVersions = versions.map { if (it.id == full.id) full else it }
+            if (full.isSeries) {
+                if (showDetail?.show?.id != full.id) showDetail = ShowDetailState(full, vodCatalog)
+                stack = stack.navigate(Route.SHOW_DETAIL, emptyMap(), currentFocusId = focusId)
+            } else {
+                favItem = full
+                stack = stack.navigate(Route.MOVIE_DETAIL, mapOf("src" to "fav"), currentFocusId = focusId)
+            }
+        }
     }
 
     fun toggleReminder(channel: LiveChannel, programme: EpgProgramme) {
@@ -1333,7 +1357,17 @@ fun AppShell(
                         if (showDetail?.show?.id != group.best.id) showDetail = ShowDetailState(group.best, vodCatalog)
                         stack = stack.navigate(Route.SHOW_DETAIL, emptyMap(), currentFocusId = memory.focusedId)
                     },
-                    onPickSuggestion = { sug -> searchState.query = sug.text; searchState.submitTick++ },
+                    onPickSuggestion = { sug ->
+                        when (val t = sug.target) {
+                            null -> { searchState.query = sug.text; searchState.submitTick++ }
+                            is SuggestionTarget.Channel -> {
+                                liveFallbackCandidates = t.feeds
+                                favPlayer = PagedChannels.fixed(t.feeds)
+                                openLivePlayer(mapOf("item" to "0", "src" to "fav", "from" to "search"))
+                            }
+                            is SuggestionTarget.Title -> { recordSearch(sug.text); openLeanTitle(t.best, t.versions) }
+                        }
+                    },
                     onEnableIndex = { indexer.enable(); indexTick++ },
                     onFiltersChange = { searchState.filters = it },
                     onBrowseFilters = { f ->
@@ -1353,17 +1387,7 @@ fun AppShell(
                     searches = savedList, selectedId = savedSelectedId, results = savedResults, loading = savedLoading,
                     indexReady = indexer.status.titles > 0, portalUrl = portalUrl, memory = memory, isFavorite = favorites::isVod,
                     onSelect = { savedSelectedId = it.id },
-                    onOpen = { item ->
-                        // A row from the device copy has no description or cast: fetch the full entry, then open it like the browse screens do.
-                        tileScopeForSearch.launch {
-                            val full = withContext(Dispatchers.IO) { tagEnricher.enrich(listOf(hydrator.hydrate(item, item.categoryId ?: ""))).first() }
-                            favItem = full; detailVersions = emptyList()
-                            if (full.isSeries) {
-                                if (showDetail?.show?.id != full.id) showDetail = ShowDetailState(full, vodCatalog)
-                                stack = stack.navigate(Route.SHOW_DETAIL, emptyMap(), currentFocusId = memory.focusedId)
-                            } else stack = stack.navigate(Route.MOVIE_DETAIL, mapOf("src" to "fav"), currentFocusId = memory.focusedId)
-                        }
-                    },
+                    onOpen = { item -> openLeanTitle(item, emptyList()) },
                     onSave = { s -> savedList = savedStore.save(profileId, s); savedSelectedId = s.id },
                     onDelete = { s -> savedList = savedStore.delete(profileId, s.id); if (savedSelectedId == s.id) savedSelectedId = null },
                     newId = savedStore::newId,

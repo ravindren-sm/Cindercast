@@ -201,12 +201,14 @@ fun SearchScreen(
             Column(verticalArrangement = Arrangement.spacedBy(Spacing.S1)) {
                 state.suggestions.take(SUGGESTION_ROWS).forEachIndexed { i, sug ->
                     OsFocusable(id = searchSuggestionFocusId(i), memory = memory, variant = FocusVariant.ROW, modifier = Modifier.fillMaxWidth(), onSelect = {
-                        // The suggestion rows change under focus once the search runs; hold focus on the box, then move to the results.
-                        state.focusResultsWhenDone = true; memory.tryFocus(SEARCH_INPUT_ID); onPickSuggestion(sug)
+                        // A title or channel opens at once, and Back returns to this row. A recent search runs again: its rows change
+                        // under focus, so hold focus on the box, then move to the results.
+                        if (sug.target == null) { state.focusResultsWhenDone = true; memory.tryFocus(SEARCH_INPUT_ID) }
+                        onPickSuggestion(sug)
                     }) { _ ->
                         Row(Modifier.fillMaxWidth().padding(horizontal = Spacing.S2, vertical = Spacing.S1), verticalAlignment = Alignment.CenterVertically) {
                             Text(PortalText.decodeEntities(sug.text), style = Tokens.BodyLarge, color = Tokens.TextPrimary, maxLines = 1, modifier = Modifier.weight(1f))
-                            Text(sug.source.label, style = Tokens.Body, color = Tokens.TextSecondary)
+                            Text(sug.label, style = Tokens.Body, color = Tokens.TextSecondary)
                         }
                     }
                 }

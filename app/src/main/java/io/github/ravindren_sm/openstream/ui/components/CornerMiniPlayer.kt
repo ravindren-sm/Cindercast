@@ -40,6 +40,7 @@ import androidx.tv.material3.Text
 import io.github.ravindren_sm.openstream.data.LiveMiniPlayerController
 import io.github.ravindren_sm.openstream.provider.PortalText
 import io.github.ravindren_sm.openstream.ui.focus.FocusMemory
+import io.github.ravindren_sm.openstream.ui.focus.focusLayer
 import io.github.ravindren_sm.openstream.ui.theme.Radii
 import io.github.ravindren_sm.openstream.ui.theme.Spacing
 import io.github.ravindren_sm.openstream.ui.theme.Tokens
@@ -139,6 +140,7 @@ fun CornerMiniPlayer(
                 .fillMaxWidth()
                 .background(Tokens.BgCanvas.copy(alpha = 0.80f))
                 .padding(horizontal = Spacing.S1, vertical = 6.dp)
+                .focusLayer()
                 .onFocusChanged { groupHasFocus = it.hasFocus }
                 .focusProperties {
                     onEnter = {

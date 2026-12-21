@@ -19,7 +19,16 @@ class FocusMemory(private val nanoTime: () -> Long = System::nanoTime) {
 
     private val requesters = HashMap<String, FocusRequester>()
 
+    /** The elements on screen now, for [neverSkipARow]. */
+    internal val spots = LinkedHashSet<NextRowNode>()
+
     internal fun requesterFor(id: String): FocusRequester = requesters.getOrPut(id) { FocusRequester() }
+
+    /**
+     * Called when an element is on screen. When a page is replaced by one with the same IDs, the old element's [release] runs
+     * after the new one has picked up the shared requester, so the new one has to put it back or it could not be focused by ID.
+     */
+    internal fun retain(id: String, requester: FocusRequester) { requesters[id] = requester }
 
     internal fun release(id: String) {
         requesters.remove(id)
@@ -58,6 +67,7 @@ class FocusMemory(private val nanoTime: () -> Long = System::nanoTime) {
  * the element focus came from (a full-width row above would otherwise pick a card in the middle and skip the first ones).
  */
 fun androidx.compose.ui.Modifier.keepHorizontalFocus(memory: FocusMemory? = null, entryId: String? = null): androidx.compose.ui.Modifier = this
+    .focusRow()
     .then(androidx.compose.ui.Modifier.focusProperties {
         onEnter = {
             val d = requestedFocusDirection
@@ -78,6 +88,7 @@ fun androidx.compose.ui.Modifier.keepHorizontalFocus(memory: FocusMemory? = null
  * hidden element behind it, where the viewer can no longer see it.
  */
 fun androidx.compose.ui.Modifier.trapFocus(): androidx.compose.ui.Modifier = this
+    .focusLayer()
     .then(androidx.compose.ui.Modifier.focusProperties {
         onExit = {
             // Only D-pad moves are held; a focus request from code (for example returning focus when the layer closes) passes.

@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import io.github.ravindren_sm.openstream.ui.focus.FocusMemory
+import io.github.ravindren_sm.openstream.ui.focus.neverSkipARow
 import io.github.ravindren_sm.openstream.ui.theme.FocusStyle
 import io.github.ravindren_sm.openstream.ui.theme.Radii
 import io.github.ravindren_sm.openstream.ui.theme.Spacing
@@ -80,7 +81,7 @@ fun OsTextField(
     var returnFocusToDisplay by remember { mutableStateOf(false) }
     var leftByDpad by remember { mutableStateOf(false) }
     val requester = remember(id) { memory.requesterFor(id) }
-    DisposableEffect(id) { onDispose { memory.release(id) } }
+    DisposableEffect(id) { memory.retain(id, requester); onDispose { memory.release(id) } }
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     val shape = RoundedCornerShape(Radii.Md)
@@ -153,10 +154,18 @@ fun OsTextField(
                     ),
                     modifier = downTarget
                         .fillMaxWidth()
+                        .neverSkipARow(id, memory, inLazyList = false)
                         .focusRequester(requester)
                         .onPreviewKeyEvent { e ->
-                            if (e.type == KeyEventType.KeyDown && (e.key == Key.DirectionUp || e.key == Key.DirectionDown)) leftByDpad = true
-                            false
+                            // Up and Down leave the field. Compose does this only for a remote that reports itself as a physical D-pad;
+                            // from a keyboard or a phone remote the field would swallow them, with no way out but Back.
+                            if (e.key != Key.DirectionUp && e.key != Key.DirectionDown) return@onPreviewKeyEvent false
+                            if (e.type == KeyEventType.KeyDown) {
+                                leftByDpad = true
+                                val moved = focusManager.moveFocus(if (e.key == Key.DirectionUp) FocusDirection.Up else FocusDirection.Down)
+                                if (moved) keyboard?.hide() else leftByDpad = false
+                            }
+                            true
                         }
                         .onFocusChanged { state ->
                             if (state.isFocused) { hadFocusWhileEditing = true; memory.focusedId = id }

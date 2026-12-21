@@ -22,6 +22,7 @@ import androidx.compose.ui.zIndex
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.layout.LocalPinnableContainer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.graphics.Color
@@ -29,6 +30,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.shape.RoundedCornerShape
 import io.github.ravindren_sm.openstream.ui.focus.FocusMemory
+import io.github.ravindren_sm.openstream.ui.focus.neverSkipARow
 import io.github.ravindren_sm.openstream.ui.theme.FocusStyle
 import io.github.ravindren_sm.openstream.ui.theme.Radii
 import io.github.ravindren_sm.openstream.ui.theme.Tokens
@@ -59,8 +61,9 @@ fun OsFocusable(
 ) {
     var focused by remember { mutableStateOf(false) }
     val requester = ownedRequester ?: remember(id) { memory.requesterFor(id) }
-    if (ownedRequester == null) DisposableEffect(id) { onDispose { memory.release(id) } }
+    if (ownedRequester == null) DisposableEffect(id) { memory.retain(id, requester); onDispose { memory.release(id) } }
 
+    val inLazyList = LocalPinnableContainer.current != null   // set by lazy lists around each of their items
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val easeOut = remember { CubicBezierEasing(0.23f, 1f, 0.32f, 1f) }
@@ -79,6 +82,7 @@ fun OsFocusable(
     Box(
         modifier
             .testTag(id)                       // exposed as a resource id (see MainActivity) so UI tests and the TV crawler see stable ids
+            .neverSkipARow(id, memory, inLazyList)
             .focusRequester(requester)
             .onFocusChanged { state ->
                 focused = state.isFocused

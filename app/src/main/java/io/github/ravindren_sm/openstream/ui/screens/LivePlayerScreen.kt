@@ -631,7 +631,7 @@ fun LivePlayerScreen(
     BackHandler(enabled = overlay != PlayerOverlay.None) { closeOverlay() }
 
     val requester = remember { memory.requesterFor(PLAYER_SURFACE_ID) }
-    DisposableEffect(Unit) { onDispose { memory.release(PLAYER_SURFACE_ID) } }
+    DisposableEffect(Unit) { memory.retain(PLAYER_SURFACE_ID, requester); onDispose { memory.release(PLAYER_SURFACE_ID) } }
 
     Box(
         modifier

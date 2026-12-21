@@ -1,9 +1,31 @@
 package io.github.ravindren_sm.openstream.data
 
+import io.github.ravindren_sm.openstream.provider.LiveChannel
+import io.github.ravindren_sm.openstream.provider.VodItem
+
 /** Where a suggestion came from. Shown as a small label and used to order ties. */
 enum class SuggestionSource(val label: String) { RECENT("Recent"), FAVORITE("Favorite"), WATCHED("Watched"), CHANNEL("Channel"), TITLE("Title") }
 
-class Suggestion(val text: String, val source: SuggestionSource)
+/** What a suggestion stands for, so choosing it opens it instead of searching for its name. */
+sealed interface SuggestionTarget {
+    /** A movie or show: [versions] are the copies known on the device (quality, language), best first. */
+    class Title(val versions: List<VodItem>) : SuggestionTarget { val best get() = versions.first() }
+    /** A channel and its other feeds, best first. */
+    class Channel(val feeds: List<LiveChannel>) : SuggestionTarget
+}
+
+/** [target] is null for a recent search: that is typed text, so choosing it runs the search again. */
+class Suggestion(val text: String, val source: SuggestionSource, val target: SuggestionTarget? = null) {
+    /** The small label on the row: says what Select opens. */
+    val label: String get() = when (target) {
+        null -> source.label
+        is SuggestionTarget.Channel -> if (source == SuggestionSource.CHANNEL) "Channel" else "${source.label} channel"
+        is SuggestionTarget.Title -> {
+            val kind = if (target.best.isSeries) "show" else "movie"
+            if (source == SuggestionSource.TITLE) kind.replaceFirstChar { it.uppercase() } else "${source.label} $kind"
+        }
+    }
+}
 
 /**
  * Type-ahead suggestions from text the device already has: recent searches, favorites, watch history, channel names and

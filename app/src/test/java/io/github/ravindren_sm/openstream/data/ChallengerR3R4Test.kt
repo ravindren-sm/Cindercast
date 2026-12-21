@@ -253,7 +253,7 @@ class ChallengerR3R4Test {
         try {
             val favs = FavoritesState(repo, { kid.id }, scope)
             favs.reload()
-            val sources = SearchSources(repo, favs, db.catalogIndex()) { listOf("Star Channel") }
+            val sources = SearchSources(repo, favs, db.catalogIndex()) { listOf(io.github.ravindren_sm.openstream.provider.LiveChannel("c1", "1", "Star Channel", null)) }
             val policy = ContentPolicy(kids = KidsRules(8), allowedCategoryIds = setOf("12"))
 
             val recentBlank = sources.suggestions(kid.id, "", policy)
