@@ -86,9 +86,27 @@ class CategoryPlan(val ids: List<String>?, val capped: Boolean, val matching: In
 /** The rules that connect filters to the catalog. Plain Kotlin, tested without Android. */
 object FilterRules {
     private val LANGUAGE_REGEXES = SearchFilters.LANGUAGE_NAMES.associateWith { Regex("(?i)\\b${Regex.escape(it)}\\b") }
+    private val DUB_BEFORE_REGEXES = SearchFilters.LANGUAGE_NAMES.associateWith { Regex("(?i)\\b${Regex.escape(it)}\\s*[-/]?\\s*dub(?:bed)?\\b") }
+    private val DUB_AFTER_REGEXES = SearchFilters.LANGUAGE_NAMES.associateWith { Regex("(?i)\\bdub(?:bed)?\\s+in\\s+${Regex.escape(it)}\\b") }
 
-    /** The languages a category's name mentions ("HINDI WEB SERIES" gives Hindi). Categories carry no language field of their own. */
-    fun languagesIn(categoryTitle: String): Set<String> = LANGUAGE_REGEXES.filter { (_, r) -> r.containsMatchIn(categoryTitle) }.keys
+    /**
+     * The spoken language(s) a category or title name mentions ("HINDI WEB SERIES" -> Hindi).
+     * When a name explicitly specifies a dubbed language ("HINDI DUB | ENGLISH MOVIES", "Tamil Dubbed English"),
+     * only the dubbed language is returned so dubbed catalogs are not misclassified as English.
+     */
+    fun languagesIn(categoryTitle: String): Set<String> {
+        val dubbed = DUB_BEFORE_REGEXES.filter { (_, r) -> r.containsMatchIn(categoryTitle) }.keys +
+            DUB_AFTER_REGEXES.filter { (_, r) -> r.containsMatchIn(categoryTitle) }.keys
+        if (dubbed.isNotEmpty()) return dubbed
+        return LANGUAGE_REGEXES.filter { (_, r) -> r.containsMatchIn(categoryTitle) }.keys
+    }
+
+    /** True when [title] does not explicitly tag itself with a different language than [allowedLanguages]. */
+    fun titleMatchesLanguage(title: String, allowedLanguages: Set<String>): Boolean {
+        if (allowedLanguages.isEmpty()) return true
+        val inTitle = languagesIn(title)
+        return inTitle.isEmpty() || inTitle.any { it in allowedLanguages }
+    }
 
     /** Languages that at least one category mentions, in the usual order, so the picker offers only real choices. */
     fun languageOptions(categories: List<VodCategory>): List<String> {
@@ -119,6 +137,7 @@ object FilterRules {
      * the title's category name already mentions English subtitles.
      */
     fun passes(item: VodItem, f: SearchFilters, categoryHint: Boolean = false, rottenScore: (VodItem) -> Int? = { null }): Boolean {
+        if (!titleMatchesLanguage(item.name, f.languages)) return false
         if (f.englishSubtitles && !categoryHint && !mentionsEnglishSubtitles(item.name)) return false
         if (f.genres.isNotEmpty()) {
             val text = (item.genres ?: "").lowercase()

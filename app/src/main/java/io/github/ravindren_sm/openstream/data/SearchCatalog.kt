@@ -157,17 +157,40 @@ class SearchCatalog(private val session: PortalSession, private val maxPages: In
         if (policy.allowedCategoryIds != null && policy.allowedCategoryIds.isEmpty()) {
             return CatalogResult.Ok(SearchResults(emptyList(), emptyList(), emptyList(), note = "No categories are allowed for this profile."))
         }
-        val first = searchOnce(query, filters, categories, policy, personal, enrich, cachedPrograms)
+        val globalCache = mutableListOf<VodItem>()
+        var globalFetched = false
+        val first = searchOnce(query, filters, categories, policy, personal, enrich, cachedPrograms, globalCache, onGlobalFetched = { globalFetched = true })
         if (!filters.isActive) return first
         val r = (first as? CatalogResult.Ok)?.value ?: return first
         if (!(r.movies.isEmpty() && r.shows.isEmpty())) return first
-        val loose = (searchOnce(query, SearchFilters(), categories, policy, personal, enrich, cachedPrograms) as? CatalogResult.Ok)?.value ?: return first
+        // Stepped relaxation: first drop genre/rating/year/quality/category while preserving the user's language (and scope).
+        val prefetched = if (globalFetched) globalCache else null
+        if (filters.languages.isNotEmpty() && filters != SearchFilters(languages = filters.languages, scope = filters.scope)) {
+            val langOnly = SearchFilters(languages = filters.languages, scope = filters.scope)
+            val langRes = (searchOnce(query, langOnly, categories, policy, personal, enrich, cachedPrograms, prefetched = prefetched) as? CatalogResult.Ok)?.value
+            if (langRes != null && !langRes.isEmpty) {
+                SearchHooks.event("relaxed-keep-lang movies=${langRes.movies.size} shows=${langRes.shows.size}")
+                return CatalogResult.Ok(SearchResults(langRes.movies, langRes.shows, langRes.channels, langRes.channelsFailed, note = langRes.note, relaxed = true, programs = langRes.programs))
+            }
+        }
+        val loose = (searchOnce(query, SearchFilters(), categories, policy, personal, enrich, cachedPrograms, prefetched = prefetched) as? CatalogResult.Ok)?.value ?: return first
         if (loose.isEmpty) return first
         SearchHooks.event("relaxed movies=${loose.movies.size} shows=${loose.shows.size}")
         return CatalogResult.Ok(SearchResults(loose.movies, loose.shows, loose.channels, loose.channelsFailed, note = loose.note, relaxed = true, programs = loose.programs))
     }
 
-    private fun searchOnce(query: String, filters: SearchFilters, categories: List<VodCategory>, policy: ContentPolicy, personal: Personalization?, enrich: (List<VodItem>) -> List<VodItem>, cachedPrograms: (String) -> List<ProgramHit>): CatalogResult<SearchResults> {
+    private fun searchOnce(
+        query: String,
+        filters: SearchFilters,
+        categories: List<VodCategory>,
+        policy: ContentPolicy,
+        personal: Personalization?,
+        enrich: (List<VodItem>) -> List<VodItem>,
+        cachedPrograms: (String) -> List<ProgramHit>,
+        globalOut: MutableList<VodItem>? = null,
+        onGlobalFetched: () -> Unit = {},
+        prefetched: List<VodItem>? = null,
+    ): CatalogResult<SearchResults> {
         val q = query.trim()
         val effectiveAllowed = policy.allowedCategoryIds?.minus(policy.hiddenCategoryIds)
         if (effectiveAllowed != null && effectiveAllowed.isEmpty()) {
@@ -199,7 +222,7 @@ class SearchCatalog(private val session: PortalSession, private val maxPages: In
         var truncated = false                             // the portal had more pages than were read
 
         /** Reads up to [pages] pages for [category] into [titles]: null if not connected, false if the first request failed. */
-        fun read(category: String, pages: Int, onPage: (VodItem) -> Unit = {}): Boolean? {
+        fun read(category: String, pages: Int, stopWhen: () -> Boolean = { false }, onPage: (VodItem) -> Unit = {}): Boolean? {
             var fetched = 0
             val known = titles.mapTo(HashSet()) { it.id }
             for (page in 1..pages) {
@@ -213,7 +236,7 @@ class SearchCatalog(private val session: PortalSession, private val maxPages: In
                 titles += p.items.filter { known.add(it.id) }
                 p.items.forEach(onPage)
                 fetched += p.items.size
-                if (!p.hasMore(fetched)) return true
+                if (!p.hasMore(fetched) || stopWhen()) return true
                 if (page == pages) truncated = true
             }
             return true
@@ -221,11 +244,28 @@ class SearchCatalog(private val session: PortalSession, private val maxPages: In
 
         if (filters.scope != SearchScope.LIVE) {
             if (plan.ids == null) {
-                when (read("*", maxPages)) { null -> return CatalogResult.Failed(LiveCatalog.NOT_CONNECTED); false -> return CatalogResult.Failed(NO_RESULTS); true -> Unit }
+                if (prefetched != null) {
+                    titles += prefetched
+                } else {
+                    when (read("*", maxPages)) { null -> return CatalogResult.Failed(LiveCatalog.NOT_CONNECTED); false -> return CatalogResult.Failed(NO_RESULTS); true -> Unit }
+                    globalOut?.addAll(titles)
+                    onGlobalFetched()
+                }
                 titles.retainAll { policy.passesCategory(it.categoryId) }
             } else {
                 // One global search, narrowed by category here.
-                when (read("*", GLOBAL_PAGES)) { null -> return CatalogResult.Failed(LiveCatalog.NOT_CONNECTED); false -> return CatalogResult.Failed(NO_RESULTS); true -> Unit }
+                if (prefetched != null) {
+                    titles += prefetched
+                } else {
+                    var matchedCount = 0
+                    when (read("*", GLOBAL_PAGES, stopWhen = { matchedCount >= EARLY_STOP_MATCHES }) { item ->
+                        if (item.categoryId != null && item.categoryId in plan.allIds && policy.passesCategory(item.categoryId) && FilterRules.titleMatchesLanguage(item.name, filters.languages)) {
+                            matchedCount++
+                        }
+                    }) { null -> return CatalogResult.Failed(LiveCatalog.NOT_CONNECTED); false -> return CatalogResult.Failed(NO_RESULTS); true -> Unit }
+                    globalOut?.addAll(titles)
+                    onGlobalFetched()
+                }
                 val carriesCategory = titles.isNotEmpty() && titles.all { it.categoryId != null }
                 if (carriesCategory || titles.isEmpty()) {
                     titles.retainAll { it.categoryId in plan.allIds && policy.passesCategory(it.categoryId) }
@@ -235,12 +275,12 @@ class SearchCatalog(private val session: PortalSession, private val maxPages: In
                 } else {
                     // This portal does not say which category a title is in: ask the matching categories one at a time.
                     titles.clear()
-                    for (category in plan.ids) {
+                    for (category in plan.ids.take(PER_CATEGORY_CAP)) {
                         if (!policy.passesCategory(category)) continue
                         val mentionsSubs = category in subsCategories
-                        if (read(category, 2) { if (mentionsSubs) hinted += it.id } == null) return CatalogResult.Failed(LiveCatalog.NOT_CONNECTED)
+                        if (read(category, 1) { if (mentionsSubs) hinted += it.id } == null) return CatalogResult.Failed(LiveCatalog.NOT_CONNECTED)
                     }
-                    if (plan.capped) note = "Searched the first ${plan.ids.size} of ${plan.matching} matching categories."
+                    if (plan.capped || plan.ids.size > PER_CATEGORY_CAP) note = "Searched the first ${minOf(plan.ids.size, PER_CATEGORY_CAP)} of ${plan.matching} matching categories."
                 }
             }
         }
@@ -283,6 +323,11 @@ class SearchCatalog(private val session: PortalSession, private val maxPages: In
      * Returns the channels and whether searching them failed altogether.
      */
     private fun findChannels(q: String): Pair<List<LiveChannel>, Boolean> {
+        // Fast path: if the full channel list is already cached in memory (from warmChannels), filter locally in <2 ms.
+        normalizedChannelCache?.let { cached ->
+            SearchHooks.event("channels path=client-cached all=${cached.size}")
+            return SearchRanking.matchNormalizedChannels(cached, q) to false
+        }
         var page1: io.github.ravindren_sm.openstream.provider.LiveChannelPage? = null
         val first = if (serverChannelSearchIgnored) null else session.withSession { m -> m.call { c -> val (r, p) = c.channelsSearch(q, 1); page1 = p; r } }
         val p1 = page1
@@ -338,6 +383,8 @@ class SearchCatalog(private val session: PortalSession, private val maxPages: In
     companion object {
         const val NO_RESULTS = "The portal did not answer the search."
         /** Pages of the global answer read when a language or category filter is on (the portal sends about 14 per page). */
-        const val GLOBAL_PAGES = 6
+        const val GLOBAL_PAGES = 3
+        private const val EARLY_STOP_MATCHES = 12
+        private const val PER_CATEGORY_CAP = 4
     }
 }

@@ -812,15 +812,16 @@ fun AppShell(
     LaunchedEffect(indexer, indexTick) { if (indexer.enabled) withContext(Dispatchers.IO) { indexer.run { canIndex.get() } } }
     // Suggestions follow the typed text only. Once a query has a list it stays put while the viewer moves through it, even if the
     // title index or the channel list grows in the background (that used to reorder the rows under the viewer's focus).
-    var suggestedFor by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(searchState.query, favorites.all, channelsWarm, indexer.status.titles / 500, profileId, onSearchRoute, effectivePolicy) {
-        if (!onSearchRoute) return@LaunchedEffect
-        val key = "$profileId\u0001${searchState.query}\u0001${effectivePolicy.hashCode()}"
-        if (key == suggestedFor && searchState.suggestions.isNotEmpty()) return@LaunchedEffect
-        delay(120)
-        searchState.suggestions = withContext(Dispatchers.IO) { searchSources.suggestions(profileId, searchState.query, effectivePolicy) }
-        suggestedFor = key
-    }
+    SearchSuggestionsEffect(
+        onSearchRoute = onSearchRoute,
+        profileId = profileId,
+        searchState = searchState,
+        favoritesVersion = favorites.all.size,
+        channelsWarm = channelsWarm,
+        indexBucket = indexer.status.titles / 500,
+        effectivePolicy = effectivePolicy,
+        searchSources = searchSources,
+    )
     // A picker for the versions of a title opened from Search, and which versions the open page has.
     var pickerOpen by remember { mutableStateOf(false) }
     var autoPlayNext by remember { mutableStateOf(searchPrefs.getBoolean("autoplay_next", true)) }
@@ -2154,6 +2155,44 @@ private fun AppShellSettingsRoute(
             updateInstallMessage = updateInstallMessage,
         ),
     )
+}
+
+@Composable
+private fun SearchSuggestionsEffect(
+    onSearchRoute: Boolean,
+    profileId: Long,
+    searchState: SearchState,
+    favoritesVersion: Int,
+    channelsWarm: Boolean,
+    indexBucket: Int,
+    effectivePolicy: ContentPolicy,
+    searchSources: SearchSources,
+) {
+    var suggestedFor by remember { mutableStateOf<String?>(null) }
+    val suggestionLanguages = searchState.filters.languages.ifEmpty { searchState.defaultFilters?.languages.orEmpty() }
+    LaunchedEffect(
+        searchState.query,
+        favoritesVersion,
+        channelsWarm,
+        indexBucket,
+        profileId,
+        onSearchRoute,
+        effectivePolicy,
+        suggestionLanguages,
+        searchState.categories.size,
+    ) {
+        if (!onSearchRoute) return@LaunchedEffect
+        val langCatIds = if (suggestionLanguages.isNotEmpty() && searchState.categories.isNotEmpty()) {
+            io.github.ravindren_sm.openstream.data.FilterRules.plan(searchState.categories, SearchFilters(languages = suggestionLanguages)).allIds
+        } else null
+        val key = "$profileId\u0001${searchState.query}\u0001${effectivePolicy.hashCode()}\u0001${suggestionLanguages.sorted().joinToString(",")}\u0001${langCatIds?.size ?: -1}"
+        if (key == suggestedFor && searchState.suggestions.isNotEmpty()) return@LaunchedEffect
+        delay(120)
+        searchState.suggestions = withContext(Dispatchers.IO) {
+            searchSources.suggestions(profileId, searchState.query, effectivePolicy, suggestionLanguages, langCatIds)
+        }
+        suggestedFor = key
+    }
 }
 
 /** How often the background games search reads the guides again. */
