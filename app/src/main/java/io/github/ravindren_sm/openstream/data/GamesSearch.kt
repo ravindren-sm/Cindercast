@@ -131,6 +131,11 @@ class GamesSearch(
         if (listings.isEmpty() && finishedAt == 0L && saved.isNotEmpty()) { listings = saved; finishedAt = savedAt }
     }
 
+    /** Shows listings saved by the background job when they are newer than what is held (and no pass is running here). */
+    fun restoreIfNewer(saved: List<SportsLogic.NflListing>, savedAt: Long) {
+        if (savedAt > finishedAt && !running && saved.isNotEmpty()) { listings = saved; finishedAt = savedAt }
+    }
+
     /** Runs (or resumes) a pass over the likely channels. Cancellable between channels; a cancelled pass resumes where it stopped. */
     suspend fun refresh(genres: List<LiveGenre>) = lock.withLock {
         val state = scanState

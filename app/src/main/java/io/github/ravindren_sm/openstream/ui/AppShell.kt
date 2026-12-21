@@ -764,6 +764,8 @@ fun AppShell(
             // (a run once lost its pass that way: the viewer started a game inside that minute).
             if (nflGenres.isEmpty()) { delay(2_000); continue }
             val games = sportsState.games
+            // A pass the background job finished while the app was away.
+            runCatching { if (gamesFile.exists()) GamesSearch.decode(gamesFile.readText()).let { (list, at) -> games.restoreIfNewer(list, at) } }
             if ((games.running || games.due()) && nflGenres.isNotEmpty()) withContext(Dispatchers.IO) { games.refresh(nflGenres) }
             delay(60_000)
         }
