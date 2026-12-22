@@ -32,3 +32,6 @@ build/
 
 # Provider-specific notes (findings, probe plan): kept on this machine, never published.
 docs/private/
+
+# Signed release files waiting to be published (scripts/build_release.sh output).
+/dist/
