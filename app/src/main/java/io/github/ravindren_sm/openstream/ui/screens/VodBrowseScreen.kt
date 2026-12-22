@@ -213,6 +213,7 @@ class VodBrowseState(private val catalog: VodCatalog, val kind: VodKind) {
         scope = newScope
         val loaded = categoriesState as? CategoriesState.Loaded ?: return
         categoriesState = loaded.copy(visible = visible(loaded.all))
+        categoryListState.requestScrollToItem(0)   // else the list keeps its old place, part-way down the longer list
         select(0, resetScroll = true)
     }
 

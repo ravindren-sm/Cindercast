@@ -10,7 +10,7 @@ class ImdbRatingsTest {
 
     @Test fun `only the wanted titles are kept`() {
         val r = ImdbRatings.parse(file, setOf("tt0000001", "tt0000003"))
-        assertEquals(mapOf("tt0000001" to 5.7, "tt0000003" to 6.5), r)
+        assertEquals(mapOf("tt0000001" to ImdbScore(5.7, 2100), "tt0000003" to ImdbScore(6.5, 2000)), r)
     }
 
     @Test fun `the header, blank, broken and zero lines are skipped`() {
@@ -19,7 +19,7 @@ class ImdbRatingsTest {
     }
 
     @Test fun `a line with no vote column still parses`() {
-        assertEquals(7.1, ImdbRatings.parse(sequenceOf("tt0000009\t7.1"), setOf("tt0000009"))["tt0000009"]!!, 0.001)
+        assertEquals(7.1, ImdbRatings.parse(sequenceOf("tt0000009\t7.1"), setOf("tt0000009"))["tt0000009"]!!.rating, 0.001)
     }
 
     @Test fun `the credit line is IMDb's required wording`() {

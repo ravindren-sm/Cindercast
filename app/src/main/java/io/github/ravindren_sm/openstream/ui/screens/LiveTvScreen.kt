@@ -139,6 +139,7 @@ class LiveBrowseState(private val catalog: LiveCatalog) {
         groupFilter = filter ?: { true }
         val loaded = genresState as? GenresState.Loaded ?: return
         genresState = loaded.copy(visible = loaded.all.filter(groupFilter))
+        genreListState.requestScrollToItem((rememberedIndex() - 3).coerceAtLeast(0))   // else the list keeps its old place in the longer or shorter list
         select(rememberedIndex(), resetScroll = true, chosen = false)
     }
 

@@ -76,6 +76,33 @@ class HttpProbe internal constructor(
     }
 
     /**
+     * Like [send] for an answer too long to hold in memory: [read] takes the body as it arrives. The response returned carries
+     * only the first [maxBodyBytes] of it. The time limit is longer than usual, and a connection that breaks part-way is a
+     * failure; whatever [read] had taken by then is the caller's to keep.
+     */
+    fun sendStreaming(request: ProbeRequest, read: (java.io.InputStream) -> Unit): ProbeOutcome {
+        budget.acquire()
+        val builder = Request.Builder().url(request.url).method(request.method, null)
+        request.headers.forEach { (name, value) -> builder.header(name, value) }
+        return try {
+            client.newBuilder().callTimeout(STREAMING_TIMEOUT_SECONDS, TimeUnit.SECONDS).build().newCall(builder.build()).execute().use { response ->
+                val head = java.io.ByteArrayOutputStream()
+                response.body?.byteStream()?.use { raw ->
+                    read(object : java.io.FilterInputStream(raw) {
+                        override fun read(): Int = ByteArray(1).let { one -> if (read(one, 0, 1) < 0) -1 else one[0].toInt() and 0xff }
+                        override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also { n ->
+                            if (n > 0 && head.size() < maxBodyBytes) head.write(b, off, minOf(n, maxBodyBytes - head.size()))
+                        }
+                    })
+                }
+                ProbeOutcome.Response(request, response.code, response.headers.map { it.first to it.second }, head.toByteArray(), tls = null)
+            }
+        } catch (e: IOException) {
+            ProbeOutcome.Failure(request, e)
+        }
+    }
+
+    /**
      * Sends [request] and follows at most [maxHops] redirects by hand. Each hop is a new
      * request through [send], so it takes its own budget slot and is returned in the list
      * (first outcome first). Used only for stream fetches, where CDNs redirect to an edge
@@ -112,6 +139,7 @@ class HttpProbe internal constructor(
         }
 
         const val DEFAULT_MAX_BODY_BYTES = 4096
+        private const val STREAMING_TIMEOUT_SECONDS = 60L
         /** Upper bound for [sendFollowingRedirects]. */
         const val MAX_REDIRECT_HOPS = 2
 

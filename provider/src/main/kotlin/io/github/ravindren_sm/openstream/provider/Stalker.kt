@@ -495,16 +495,27 @@ class StalkerClient(
 
     /** Guide probe: the shape of the all-channels guide for [periodHours] hours. Up to 8 MB read. */
     fun epgInfo(periodHours: Int): StalkerResult =
-        call(StalkerRequests.epgInfo(ctx(), periodHours), bodyLimit = ALL_CHANNELS_MAX_BYTES) { js -> EpgShape.describe(js, System.currentTimeMillis() / 1000) }
+        call(StalkerRequests.epgInfo(ctx(), periodHours), bodyLimit = GUIDE_MAX_BYTES) { js -> EpgShape.describe(js, System.currentTimeMillis() / 1000) }
 
-    /** All live channels, for on-device search. Null if the payload is unusable. Summary: the count only. */
+    /**
+     * All live channels, for on-device search. Read entry by entry: the answer is several megabytes and grows with the portal.
+     * If the connection breaks part-way the channels read so far are returned. Null if there were none. Summary: the count only.
+     */
     fun allChannels(): Pair<StalkerResult, List<LiveChannel>?> {
-        var parsed: List<LiveChannel>? = null
-        val r = call(StalkerRequests.allChannels(ctx()), bodyLimit = ALL_CHANNELS_MAX_BYTES) { js ->
-            parsed = LiveCatalogParser.allChannels(js)
-            listOf("all channels: ${parsed?.size ?: "?"}")
+        val channels = ArrayList<LiveChannel>()
+        var whole = false
+        val outcome = probe.sendStreaming(StalkerRequests.allChannels(ctx())) { body ->
+            whole = JsonObjectStream.read(body) { text -> LiveCatalogParser.channelFrom(text)?.let(channels::add) }
         }
-        return r to parsed
+        val response = outcome as? ProbeOutcome.Response
+        val usable = channels.isNotEmpty() && (response == null || response.status == 200)
+        val summary = when {
+            usable -> "all channels: ${channels.size}" + if (whole) "" else " (the answer broke off)"
+            response != null && String(response.bodyPrefix, Charsets.UTF_8).contains("Authorization failed", ignoreCase = true) ->
+                "portal says: Authorization failed (session expired)"
+            else -> "no channels in the response"
+        }
+        return StalkerResult(outcome, if (usable) JsonPrimitive(channels.size) else null, listOf(summary)) to channels.takeIf { usable }
     }
 
     /**
@@ -664,8 +675,8 @@ class StalkerClient(
     }
 
     companion object {
-        /** The full channel list is several megabytes (about 5,000 entries with many fields each); the usual 1 MB cap cuts it off. */
-        const val ALL_CHANNELS_MAX_BYTES = 8_000_000
+        /** The all-channels guide probe can be long; the usual cap would cut it off. */
+        const val GUIDE_MAX_BYTES = 8_000_000
 
         private val JSON = Json { ignoreUnknownKeys = true; isLenient = true }
         private val STREAM_URL_REGEX = Regex("(?i)\\b(https?|rtmp|rtsp|udp|rtp)://\\S+")

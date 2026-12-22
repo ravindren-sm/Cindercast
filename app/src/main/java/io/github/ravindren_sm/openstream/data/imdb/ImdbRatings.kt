@@ -13,15 +13,18 @@ import java.util.zip.GZIPInputStream
  * IMDb's free ratings file (title.ratings.tsv.gz), which IMDb publishes for personal, non-commercial use and allows to be kept as a local copy.
  * Terms (read 2026-11-22 at help.imdb.com and data.imdb.com): personal and non-commercial use only; do not republish or turn the data into a database
  * of movie information for others; no scraping of the site; the credit line below must be shown; IMDb may withdraw permission at any time.
- * Each device downloads its own copy straight from IMDb, keeps only the rating of titles it already knows, and shares nothing.
+ * Each device downloads its own copy straight from IMDb, keeps only the rating and vote count of titles it already knows, and shares nothing.
  */
+/** A title's average rating and the number of votes behind it (null when the line has none). */
+data class ImdbScore(val rating: Double, val votes: Int?)
+
 object ImdbRatings {
     const val CREDIT = "Information courtesy of IMDb (https://www.imdb.com). Used with permission."
     const val URL = "https://datasets.imdbws.com/title.ratings.tsv.gz"
 
-    /** Reads "tconst, averageRating, numVotes" lines (a header line is skipped) and keeps the rating of the [wanted] ids. */
-    fun parse(lines: Sequence<String>, wanted: Set<String>): Map<String, Double> {
-        val out = HashMap<String, Double>()
+    /** Reads "tconst, averageRating, numVotes" lines (a header line is skipped) and keeps those of the [wanted] ids. */
+    fun parse(lines: Sequence<String>, wanted: Set<String>): Map<String, ImdbScore> {
+        val out = HashMap<String, ImdbScore>()
         for (line in lines) {
             val tab1 = line.indexOf('\t')
             if (tab1 < 3) continue
@@ -29,7 +32,7 @@ object ImdbRatings {
             if (id !in wanted) continue
             val tab2 = line.indexOf('\t', tab1 + 1).let { if (it < 0) line.length else it }
             val rating = line.substring(tab1 + 1, tab2).toDoubleOrNull() ?: continue          // the header's "averageRating" is not a number
-            if (rating > 0) out[id] = rating
+            if (rating > 0) out[id] = ImdbScore(rating, if (tab2 < line.length) line.substring(tab2 + 1).trim().toIntOrNull() else null)
         }
         return out
     }

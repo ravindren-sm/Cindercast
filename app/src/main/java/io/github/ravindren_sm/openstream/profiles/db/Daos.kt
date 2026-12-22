@@ -103,6 +103,34 @@ interface CatalogIndexDao {
     suspend fun match(prefix: String, wordPrefix: String, limit: Int): List<CatalogTitleEntity>
     @Query("DELETE FROM catalog_titles") suspend fun clearTitles()
 
+    /** The names after row [after], in row order: the whole index is read in portions of [limit] (see SmartSearch.similar). */
+    @Query("SELECT rowid AS rowNumber, nameKey FROM catalog_titles WHERE rowid > :after ORDER BY rowid LIMIT :limit")
+    suspend fun namesAfter(after: Long, limit: Int): List<IndexedName>
+    @Query("SELECT * FROM catalog_titles WHERE rowid = :rowNumber") suspend fun titleAt(rowNumber: Long): CatalogTitleEntity?
+
+    /**
+     * As [inCategories], only titles with at least [minVotes] IMDb votes, and made in one of two languages ([madeIn], codes) if set. Starts from the votes (CROSS JOIN keeps that order in SQLite):
+     * looking up the tags of every title of a large language took the stick many seconds, the well-known ones are few.
+     */
+    @Query("""SELECT c.* FROM title_tags t CROSS JOIN catalog_titles c ON c.kind = t.kind AND c.id = t.id WHERE t.rtScore >= :minVotes AND c.categoryId IN (:categoryIds)
+        AND (:madeIn IS NULL OR t.language IN (:madeIn, :madeIn2))
+        AND (:kind IS NULL OR c.kind = :kind)
+        AND (:g1 IS NULL OR COALESCE(c.genres, t.genres) LIKE '%' || :g1 || '%' OR COALESCE(c.genres, t.genres) LIKE '%' || :g1b || '%')
+        AND (:g2 IS NULL OR COALESCE(c.genres, t.genres) LIKE '%' || :g2 || '%' OR COALESCE(c.genres, t.genres) LIKE '%' || :g2b || '%')
+        ORDER BY t.rtScore DESC LIMIT :limit""")
+    suspend fun knownInCategories(categoryIds: List<String>, minVotes: Int, madeIn: String?, madeIn2: String?, kind: String?, g1: String?, g1b: String?, g2: String?, g2b: String?, limit: Int): List<CatalogTitleEntity>
+
+    /** Titles of several categories, best known first (most IMDb votes, then the rating as in [browse]) or newest first; up to two genres, each in two spellings, must match. */
+    @Query("""SELECT c.* FROM catalog_titles c LEFT JOIN title_tags t ON t.kind = c.kind AND t.id = c.id WHERE c.categoryId IN (:categoryIds)
+        AND (:kind IS NULL OR c.kind = :kind)
+        AND (:g1 IS NULL OR COALESCE(c.genres, t.genres) LIKE '%' || :g1 || '%' OR COALESCE(c.genres, t.genres) LIKE '%' || :g1b || '%')
+        AND (:g2 IS NULL OR COALESCE(c.genres, t.genres) LIKE '%' || :g2 || '%' OR COALESCE(c.genres, t.genres) LIKE '%' || :g2b || '%')
+        ORDER BY CASE :newest WHEN 1 THEN c.ord END ASC,
+          CASE :newest WHEN 0 THEN COALESCE(t.rtScore, 0) END DESC,
+          CASE :newest WHEN 0 THEN COALESCE(c.imdbRating, t.imdbScore, MIN(COALESCE(c.kinopoiskRating, t.rating), 8.0)) END DESC, c.ord ASC
+        LIMIT :limit""")
+    suspend fun inCategories(categoryIds: List<String>, kind: String?, g1: String?, g1b: String?, g2: String?, g2b: String?, newest: Int, limit: Int): List<CatalogTitleEntity>
+
     /**
      * One category's titles in a chosen order, with a minimum rating. [sort]: 1 newest added (the portal's order), 2 release year,
      * 3 best rated (IMDb, else Kinopoisk or the online tags' score counted as at most 8.0: those come from few voters, and a
@@ -220,15 +248,16 @@ interface TitleTagDao {
     /** Matched titles whose IMDb id has not been asked for yet (rows made before the id was stored). */
     @Query("SELECT * FROM title_tags WHERE tmdbId > 0 AND imdbId IS NULL LIMIT :limit") suspend fun needingImdbId(limit: Int): List<TitleTagEntity>
     @Query("SELECT imdbId FROM title_tags WHERE imdbId IS NOT NULL AND imdbId <> ''") suspend fun imdbIds(): List<String>
-    @Query("UPDATE title_tags SET imdbScore = :score WHERE imdbId = :imdbId") suspend fun setImdbScore(imdbId: String, score: Double)
+    @Query("UPDATE title_tags SET imdbScore = :score, rtScore = :votes WHERE imdbId = :imdbId") suspend fun setImdbScore(imdbId: String, score: Double, votes: Int?)
+    @Query("SELECT id, kind, rtScore AS votes FROM title_tags WHERE id IN (:ids) AND rtScore IS NOT NULL") suspend fun votes(ids: List<String>): List<TitleVotes>
     /**
      * Every score from the IMDb file in one transaction: tens of thousands of single updates each committed on their own took
      * minutes on the stick; one commit takes seconds.
      */
-    @Transaction suspend fun setImdbScores(scores: Map<String, Double>) { for ((id, score) in scores) setImdbScore(id, score) }
+    @Transaction suspend fun setImdbScores(scores: Map<String, io.github.ravindren_sm.openstream.data.imdb.ImdbScore>) { for ((id, s) in scores) setImdbScore(id, s.rating, s.votes) }
     @Query("SELECT COUNT(*) FROM title_tags WHERE imdbScore IS NOT NULL") suspend fun imdbScored(): Int
     @Query("SELECT COUNT(*) FROM title_tags WHERE imdbId IS NOT NULL AND imdbId <> ''") suspend fun withImdbId(): Int
-    @Query("UPDATE title_tags SET imdbScore = NULL") suspend fun forgetImdbScores()
+    @Query("UPDATE title_tags SET imdbScore = NULL, rtScore = NULL") suspend fun forgetImdbScores()
     @Query("SELECT COUNT(*) FROM title_tags") suspend fun checked(): Int
     @Query("SELECT COUNT(*) FROM title_tags WHERE tmdbId > 0") suspend fun matched(): Int
     @Query("SELECT COUNT(*) FROM title_tags WHERE certAge IS NOT NULL") suspend fun graded(): Int
@@ -279,3 +308,8 @@ interface CustomGroupDao {
     suspend fun allMembersForProfile(profileId: Long): List<CustomChannelGroupMemberEntity>
 }
 
+/** How many people rated a title on IMDb. */
+class TitleVotes(val id: String, val kind: String, val votes: Int)
+
+/** A title's name and its row in the index. */
+class IndexedName(val rowNumber: Long, val nameKey: String)

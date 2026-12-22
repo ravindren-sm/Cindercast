@@ -24,7 +24,13 @@ class SearchResults(
     val relaxed: Boolean = false,
     val channelGroups: List<ChannelGroup> = SearchRanking.groupChannels(channels),
     val programs: List<ProgramHit> = emptyList(),
+    /** Titles spelled like the query, from the index on this device (see [SmartSearch.similar]). */
+    val similar: List<TitleGroup> = emptyList(),
+    /** [similar] starts with the very name typed, only written differently ("walle", WALL-E), which no other result has: show it first. */
+    val similarFirst: Boolean = false,
 ) {
+    fun withSimilar(titles: List<TitleGroup>, first: Boolean) = SearchResults(movies, shows, channels, channelsFailed, note, relaxed, channelGroups, programs, titles, first)
+    fun withNote(text: String) = SearchResults(movies, shows, channels, channelsFailed, text, relaxed = false, channelGroups, programs, similar, similarFirst)
     val isEmpty get() = movies.isEmpty() && shows.isEmpty() && channels.isEmpty() && programs.isEmpty()
 }
 
@@ -141,6 +147,7 @@ class SearchCatalog(private val session: PortalSession, private val maxPages: In
     @Volatile private var normalizedChannelCache: List<SearchRanking.NormalizedChannel>? = null
     /** Set once the portal has shown it ignores `search` on the channel list, so later searches skip that request. */
     @Volatile private var serverChannelSearchIgnored = false
+    @Volatile private var channelsFailedAt = 0L
 
     /**
      * Searches titles and channels (channels only when no filter is on, since channels have no category, genre or rating).
@@ -365,9 +372,12 @@ class SearchCatalog(private val session: PortalSession, private val maxPages: In
     /** All channels, from the cache or one request; null if they could not be read (the next search tries again). */
     private fun allChannels(): List<LiveChannel>? {
         channelCache?.let { return it }
+        // Long to read: after a failure searches go on without channels for a while instead of each waiting for it again.
+        if (channelsFailedAt != 0L && System.nanoTime() - channelsFailedAt < CHANNELS_RETRY_NANOS) return null
         var parsed: List<LiveChannel>? = null
         val result = session.withSession { m -> m.call { c -> val (r, l) = c.allChannels(); parsed = l; r } } ?: return null
         SearchHooks.event("all channels: " + result.summary.joinToString("; "))   // a count or a short reason, never content
+        if (parsed == null || !result.ok) channelsFailedAt = System.nanoTime()
         return parsed?.takeIf { result.ok }?.also { list ->
             channelCache = list
             normalizedChannelCache = list.map { SearchRanking.NormalizedChannel(it, SearchRanking.normalize(it.name), it.number.trim().toIntOrNull()) }
@@ -385,6 +395,7 @@ class SearchCatalog(private val session: PortalSession, private val maxPages: In
         /** Pages of the global answer read when a language or category filter is on (the portal sends about 14 per page). */
         const val GLOBAL_PAGES = 3
         private const val EARLY_STOP_MATCHES = 12
+        private const val CHANNELS_RETRY_NANOS = 5 * 60 * 1_000_000_000L
         private const val PER_CATEGORY_CAP = 4
     }
 }

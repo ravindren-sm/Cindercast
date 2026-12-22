@@ -572,6 +572,10 @@ fun AppShell(
     }
     val tileScopeForSearch = rememberCoroutineScope()
     fun recordSearch(text: String) { tileScopeForSearch.launch(Dispatchers.IO) { repo.recordSearch(profileId, text) } }
+    val smartSearch = remember(effectiveDb, tagEnricher) {
+        io.github.ravindren_sm.openstream.data.SmartSearch(effectiveDb.catalogIndex(), effectiveDb.titleTags(), tagEnricher::enrich)
+    }
+    suspend fun indexHasTitles() = withContext(Dispatchers.IO) { effectiveDb.catalogIndex().titleCount() > 0 }
     LaunchedEffect(searchState.query, searchState.submitTick, connected, searchState.filters, effectivePolicy, orderByStats) {
         val q = searchState.query.trim()
         if (q.length < SearchRanking.MIN_QUERY) {
@@ -589,8 +593,8 @@ fun AppShell(
         lastSubmitHandled = searchState.submitTick
         searchState.phase = SearchPhase.Loading
         val result = withContext(Dispatchers.IO) {
-            searchCatalog.search(q, searchState.filters, searchState.categories, effectivePolicy, if (orderByStats) personalization else null, tagEnricher::enrich) { query ->
-                if (isKids) return@search emptyList()
+            val programs: (String) -> List<io.github.ravindren_sm.openstream.data.ProgramHit> = programs@{ query ->
+                if (isKids) return@programs emptyList()
                 val needle = SearchRanking.normalize(query)
                 val now = nowSecProvider()
                 val gameHits = sportsState.games.current(now)
@@ -612,12 +616,41 @@ fun AppShell(
                 }
                 (groupedGames + guideHits).distinctBy { SearchRanking.normalize(it.title) }.take(12)
             }
+            val personal = if (orderByStats) personalization else null
+            val intent = io.github.ravindren_sm.openstream.data.SearchIntent.parse(q)
+            val described = intent?.takeIf { it.describes }?.let { smartSearch.described(it, searchState.categories, effectivePolicy, searchState.filters.isActive) }
+            if (described != null) CatalogResult.Ok(described)
+            else {
+                val plain = searchCatalog.search(q, searchState.filters, searchState.categories, effectivePolicy, personal, tagEnricher::enrich, programs)
+                val found = (plain as? CatalogResult.Ok)?.value
+                // "frozen in hindi": nothing has that name, so look for the name alone, in that language.
+                val hinted = if (intent != null && !intent.describes && found != null && found.movies.isEmpty() && found.shows.isEmpty()) {
+                    val scope = when (intent.kind) {
+                        io.github.ravindren_sm.openstream.data.SavedKind.MOVIES -> io.github.ravindren_sm.openstream.data.SearchScope.MOVIES
+                        io.github.ravindren_sm.openstream.data.SavedKind.SHOWS -> io.github.ravindren_sm.openstream.data.SearchScope.SHOWS
+                        io.github.ravindren_sm.openstream.data.SavedKind.BOTH -> io.github.ravindren_sm.openstream.data.SearchScope.ALL
+                    }
+                    val f = io.github.ravindren_sm.openstream.data.SearchFilters(languages = intent.languages, scope = scope)
+                    (searchCatalog.search(intent.rest, f, searchState.categories, effectivePolicy, personal, tagEnricher::enrich, programs) as? CatalogResult.Ok)?.value
+                        ?.takeIf { it.movies.isNotEmpty() || it.shows.isNotEmpty() }
+                        ?.let { r -> r.withNote("Showing “${intent.rest}”" + if (r.relaxed || intent.languages.isEmpty()) "." else " in ${intent.languages.joinToString(" and ")}.") }
+                } else null
+                if (hinted != null) CatalogResult.Ok(hinted) else plain
+            }
         }
         searchState.phase = when (result) {
             is CatalogResult.Ok -> { searchState.shown = result.value; searchState.shownKey = key; SearchPhase.Done(result.value) }
             is CatalogResult.Failed -> SearchPhase.Failed(result.message)
         }
         if (submitted && result is CatalogResult.Ok) recordSearch(q)
+        // Names spelled differently, added below the results once they are found.
+        if (result is CatalogResult.Ok && indexHasTitles()) {
+            val understood = io.github.ravindren_sm.openstream.data.SearchIntent.parse(q)
+            if (understood?.describes == true && (result.value.movies.isNotEmpty() || result.value.shows.isNotEmpty())) return@LaunchedEffect
+            val name = understood?.rest?.ifEmpty { null } ?: q
+            val similar = withContext(Dispatchers.Default) { smartSearch.similar(name, result.value, searchState.categories, effectivePolicy) }
+            if (similar.titles.isNotEmpty()) { val more = result.value.withSimilar(similar.titles, similar.first && !io.github.ravindren_sm.openstream.ui.screens.isSearchResultId(memory.focusedId)); searchState.shown = more; searchState.phase = SearchPhase.Done(more) }
+        }
     }
 
     // Filters: the portal's categories (for the pickers and the language choices) and the saved default set.
@@ -688,7 +721,10 @@ fun AppShell(
     val onSearchRoute = stack.current.route == Route.SEARCH
     var channelsWarm by remember(portalEpoch) { mutableStateOf(false) }
     LaunchedEffect(onSearchRoute, connected, searchCatalog) {
-        if (onSearchRoute && connected && !channelsWarm) { withContext(Dispatchers.IO) { searchCatalog.warmChannels() }; channelsWarm = true }
+        // Read ahead soon after start: it takes several seconds, and the first search would have to wait behind it.
+        if (isKids || channelsWarm || !connected) return@LaunchedEffect
+        if (!onSearchRoute) { delay(12_000); if (stack.current.route in setOf(Route.LIVE_PLAYER, Route.VOD_PLAYER, Route.MULTI_VIEW)) return@LaunchedEffect }
+        run { withContext(Dispatchers.IO) { searchCatalog.warmChannels() }; channelsWarm = true }
     }
     val searchSources = remember(portalEpoch, repo, effectiveDb) { SearchSources(repo, favorites, effectiveDb.catalogIndex()) { searchCatalog.cachedChannels() } }
     // The title index: opt-in, gentle, runs only while connected and not playing.
@@ -2190,6 +2226,9 @@ private fun SearchSuggestionsEffect(
         } else null
         val key = "$profileId\u0001${searchState.query}\u0001${effectivePolicy.hashCode()}\u0001${suggestionLanguages.sorted().joinToString(",")}\u0001${langCatIds?.size ?: -1}"
         if (key == suggestedFor && searchState.suggestions.isNotEmpty()) return@LaunchedEffect
+        // Until the new ones are read, keep only those that still fit what is typed.
+        val typed = SearchRanking.normalize(searchState.query)
+        if (typed.isNotEmpty()) searchState.suggestions = searchState.suggestions.filter { val n = SearchRanking.normalize(it.text); n != typed && n.contains(typed) }
         delay(120)
         searchState.suggestions = withContext(Dispatchers.IO) {
             searchSources.suggestions(profileId, searchState.query, effectivePolicy, suggestionLanguages, langCatIds)

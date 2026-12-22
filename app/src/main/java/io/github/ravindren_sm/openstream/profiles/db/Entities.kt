@@ -191,8 +191,8 @@ data class TitleTagEntity(
     val imdbId: String? = null,
     /** The IMDb average rating read from IMDb's free non-commercial ratings file, for personal use only. Never uploaded or shared. */
     val imdbScore: Double? = null,
-    /** Unused (a Rotten Tomatoes percentage; no source). Kept because SQLite here cannot drop columns. */
-    val rtScore: Int? = null,
+    /** How many people voted for [imdbScore], from the same file. The column was made for another score that never had a source. */
+    @androidx.room.ColumnInfo(name = "rtScore") val imdbVotes: Int? = null,
     /** Unused (reserved for a second source that was dropped). */
     val omdbAt: Long? = null,
 )

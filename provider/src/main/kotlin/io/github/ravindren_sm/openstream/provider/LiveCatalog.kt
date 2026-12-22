@@ -74,6 +74,10 @@ object LiveCatalogParser {
         )
     }
 
+    /** One channel from its JSON text (see [JsonObjectStream]); null if it is not usable. */
+    fun channelFrom(text: String): LiveChannel? = try { channel(LENIENT.parseToJsonElement(text)) } catch (_: Exception) { null }
+    private val LENIENT = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; isLenient = true }
+
     /** The "js" of get_all_channels: either a bare array or an object with a "data" array. Null for anything else. */
     fun allChannels(js: JsonElement?): List<LiveChannel>? {
         val array = (js as? JsonArray) ?: ((js as? JsonObject)?.get("data") as? JsonArray) ?: return null

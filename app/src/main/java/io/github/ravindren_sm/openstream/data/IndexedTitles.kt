@@ -8,7 +8,7 @@ import io.github.ravindren_sm.openstream.provider.VodPage
 /** A lean catalog row as a list entry: enough for a poster tile. Opening one fetches the full entry first (see [VodHydrator]). */
 fun CatalogTitleEntity.toVodItem() = VodItem(
     id = id, name = name, isSeries = kind == "SHOW", isSeason = false, isEpisode = false, cmd = cmd, episodeNumbers = emptyList(),
-    year = year, imdbRating = imdbRating, kinopoiskRating = kinopoiskRating, age = age, posterUri = posterUri,
+    year = year, genres = genres, categoryId = categoryId, imdbRating = imdbRating, kinopoiskRating = kinopoiskRating, age = age, posterUri = posterUri,
 )
 
 /** Pages of one indexed category in a chosen order and rating floor, read from the device. Blocking: call off the main thread. */

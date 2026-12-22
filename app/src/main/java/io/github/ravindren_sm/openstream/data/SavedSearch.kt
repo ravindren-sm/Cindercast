@@ -213,15 +213,7 @@ class SavedSearchRunner(private val dao: CatalogIndexDao, private val enricher: 
                 all, l.getOrNull(0), l.getOrNull(1), l.getOrNull(2), l.getOrNull(3), s.minRating, s.yearFrom, s.sort.code, scanLimit,
             )
             val categoryFiltered = rows.filter { policy.passesCategory(it.categoryId) }
-            val vodItems = categoryFiltered.map { row ->
-                val v = row.toVodItem()
-                VodItem(
-                    id = v.id, name = v.name, isSeries = v.isSeries, isSeason = v.isSeason, isEpisode = v.isEpisode,
-                    cmd = v.cmd, episodeNumbers = v.episodeNumbers, year = v.year, genres = row.genres ?: v.genres,
-                    imdbRating = v.imdbRating, kinopoiskRating = v.kinopoiskRating, age = v.age, posterUri = v.posterUri,
-                    categoryId = row.categoryId,
-                )
-            }
+            val vodItems = categoryFiltered.map { it.toVodItem() }
             val enriched = enricher?.enrich(vodItems) ?: vodItems
             val passing = enriched.filter { policy.passes(it) }
             items = if (passing.size > limit) passing.take(limit) else passing

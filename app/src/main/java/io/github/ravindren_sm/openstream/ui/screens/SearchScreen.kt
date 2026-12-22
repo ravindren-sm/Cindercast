@@ -60,6 +60,9 @@ fun searchProgramFocusId(i: Int) = "search-prog-$i"
 fun searchChannelFocusId(i: Int) = "search-ch-$i"
 fun searchMovieFocusId(i: Int) = "search-mv-$i"
 fun searchShowFocusId(i: Int) = "search-sh-$i"
+fun searchSimilarFocusId(i: Int) = "search-sim-$i"
+/** Whether the highlight is on a result: rows must not move under a viewer who is choosing. */
+fun isSearchResultId(id: String?) = id != null && listOf("prog", "ch", "mv", "sh", "sim").any { id.startsWith("search-$it-") }
 
 /** Where a search stands. */
 sealed interface SearchPhase {
@@ -143,7 +146,7 @@ fun SearchScreen(
         if (!state.focusResultsWhenDone) return@LaunchedEffect
         state.focusResultsWhenDone = false
         val r = done.results
-        val target = when { r.programs.isNotEmpty() -> searchProgramFocusId(0); r.movies.isNotEmpty() -> searchMovieFocusId(0); r.shows.isNotEmpty() -> searchShowFocusId(0); r.channelGroups.isNotEmpty() -> searchChannelFocusId(0); else -> SEARCH_INPUT_ID }
+        val target = when { r.similarFirst -> searchSimilarFocusId(0); r.programs.isNotEmpty() -> searchProgramFocusId(0); r.movies.isNotEmpty() -> searchMovieFocusId(0); r.shows.isNotEmpty() -> searchShowFocusId(0); r.channelGroups.isNotEmpty() -> searchChannelFocusId(0); r.similar.isNotEmpty() -> searchSimilarFocusId(0); else -> SEARCH_INPUT_ID }
         // The result row may take a few frames to appear (seen on the TV: focus stayed on the box), so keep asking for up to
         // a second, and stop if the viewer has already moved focus themselves.
         repeat(10) {
@@ -216,7 +219,11 @@ fun SearchScreen(
         }
         // One status line whose place never moves, then the latest results (kept while a newer search runs).
         val phase = state.phase
-        val shown = (phase as? SearchPhase.Done)?.results ?: state.shown?.takeIf { state.query.trim().length >= 2 }
+        // While typing on ("spider", "spiderm") the last results stay; for a different text they would look like its answer.
+        val typed = state.query.trim()
+        val answered = state.shownKey?.substringBefore('\u0001').orEmpty()
+        val related = typed.length >= SearchRanking.MIN_QUERY && answered.isNotEmpty() && (typed.startsWith(answered, ignoreCase = true) || answered.startsWith(typed, ignoreCase = true))
+        val shown = if (related) (phase as? SearchPhase.Done)?.results ?: state.shown else (phase as? SearchPhase.Done)?.results?.takeIf { typed.length < SearchRanking.MIN_QUERY }
         when (phase) {
             SearchPhase.Idle -> if (shown == null) Text(
                 if (connected) "Type at least two letters." else "Waiting for the portal connection…",
@@ -272,13 +279,17 @@ private fun Results(
     isFavoriteChannel: (LiveChannel) -> Boolean, onOpenChannel: (List<LiveChannel>) -> Unit, onOpenProgram: (List<LiveChannel>) -> Unit, onOpenMovie: (TitleGroup) -> Unit, onOpenShow: (TitleGroup) -> Unit,
 ) {
     if (r.isEmpty) {
-        Text("No matches for “$query”" + if (filtersOn) " with these filters" else "", style = Tokens.BodyLarge, color = Tokens.TextSecondary)
+        Text(if (r.similar.isNotEmpty()) "Nothing is spelled exactly “$query”. These are close." else "No matches for “$query”" + if (filtersOn) " with these filters" else "", style = Tokens.BodyLarge, color = Tokens.TextSecondary)
     }
     if (r.relaxed) Text(
         "Nothing matched “$query” with your filters ($filterSummary). These match without them; use Clear filters or the Any choices above to search this way.",
         style = Tokens.BodyLarge, color = Tokens.StatusWarning,
     )
     r.note?.let { Text(it, style = Tokens.Body, color = Tokens.StatusWarning) }
+    val similar = @Composable {
+        PosterRow("Similar titles", r.similar, ::searchSimilarFocusId, query, portalUrl, memory, isFavoriteVod) { g -> if (g.best.isSeries) onOpenShow(g) else onOpenMovie(g) }
+    }
+    if (r.similarFirst) similar()
     if (r.programs.isNotEmpty()) {
         Text("On now & upcoming", style = Tokens.TitleMedium, color = Tokens.TextPrimary)
         LazyRow(modifier = Modifier.keepHorizontalFocus(memory, searchProgramFocusId(0)), horizontalArrangement = Arrangement.spacedBy(Spacing.S3), contentPadding = Spacing.CardRow) {
@@ -306,6 +317,7 @@ private fun Results(
     if (r.channelsFailed) Text("Channels could not be searched.", style = Tokens.Body, color = Tokens.StatusWarning)
     PosterRow("Movies", r.movies, ::searchMovieFocusId, query, portalUrl, memory, isFavoriteVod, onOpenMovie)
     PosterRow("Shows", r.shows, ::searchShowFocusId, query, portalUrl, memory, isFavoriteVod, onOpenShow)
+    if (!r.similarFirst) similar()
 }
 
 @Composable
