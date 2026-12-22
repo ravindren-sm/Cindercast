@@ -141,7 +141,7 @@ class ScreenFocusCrawlTest {
 
     @After fun tearDown() { session.shutdown(); server.shutdown(); db.close() }
 
-    private fun open(route: Route, waitFor: String? = null) {
+    private fun open(route: Route, waitFor: String? = null, watched: Int = 0) {
         val repo = ProfileRepository(db)
         runBlocking {
             val p = repo.create("Tester", 0, isKids = false)
@@ -149,6 +149,7 @@ class ScreenFocusCrawlTest {
             repo.setFavorite(p.id, Kinds.MOVIE, "10-1", "Movie 1", null, true)
             repo.recordSearch(p.id, "movie")
             repo.recordProgress(p.id, "10-2", Kinds.MOVIE, "10-2", "Movie 2", null, null, 600_000, 6_000_000, playCmd = "/m")
+            repeat(watched) { repo.recordProgress(p.id, "11-$it", Kinds.MOVIE, "11-$it", "Watched $it", null, null, 5_990_000, 6_000_000, playCmd = "/m") }
             db.catalogIndex().putTitles(List(9) { CatalogTitleEntity("MOVIE", "10-$it", "Movie $it", "movie $it", "2020", null, "/m$it", "PG", "10", 7.0, null, "Comedy", it) })
         }
         val box = AesGcmBox(KeyGenerator.getInstance("AES").apply { init(256) }.generateKey())
@@ -172,6 +173,26 @@ class ScreenFocusCrawlTest {
     private fun await(id: String) = rule.waitUntil(10_000) { rule.onAllNodesWithTag(id).fetchSemanticsNodes().isNotEmpty() }
     private fun settle() { repeat(5) { Thread.sleep(60); rule.mainClock.advanceTimeBy(400); rule.waitForIdle() } }
     private fun select(id: String) { await(id); rule.onNodeWithTag(id).performClick(); settle() }
+
+    /** Rows scrolled partly under the tab bar: walking back up must stop at each row before the tab bar. */
+    @Test fun homeWithManyRowsWalksUpTheWayItCameDown() {
+        open(Route.HOME, "home-door-0", watched = 6)
+        await("home-rw-0")
+        rule.onNodeWithTag("home-cw-0").requestFocus(); settle()
+        fun walk(key: Key): List<String> {
+            val seen = mutableListOf(focused().orEmpty())
+            while (seen.size < 12) {
+                rule.onRoot().performKeyInput { pressKey(key) }; settle()
+                val now = focused().orEmpty()
+                if (now == seen.last() || now.startsWith("nav-")) break
+                seen += now
+            }
+            return seen
+        }
+        val down = walk(Key.DirectionDown)
+        assertEquals(down.reversed(), walk(Key.DirectionUp))
+        assert(down.size >= 4) { "too few rows to scroll: $down" }
+    }
 
     @Test fun home() { open(Route.HOME, "home-door-0"); assertClean() }
     @Test fun searchEmpty() { open(Route.SEARCH, "search-sug-0"); assertClean() }

@@ -38,4 +38,14 @@ class NextRowTest {
     }
 
     @Test fun nothingBelowLeavesFocusToCompose() = assertNull(from(suggestion, down = true))
+
+    /** Home, scrolled: the Continue watching cards reach behind the tab bar, which must not count as part of their row. */
+    @Test fun aTallRowPartlyUnderTheTabBarDoesNotBringTheBarIntoItsRow() {
+        val watched = Rect(64f, 381f, 234f, 710f)
+        val spots = listOf(
+            RowSpot("nav-home", Rect(32f, 16f, 139f, 72f)), RowSpot("nav-live", Rect(147f, 16f, 273f, 72f)),
+            RowSpot("cw-0", Rect(64f, -145f, 284f, 261f), visible = Rect(64f, 64f, 284f, 261f)),
+        )
+        assertNull(NextRow.target(watched, spots, down = false))
+    }
 }

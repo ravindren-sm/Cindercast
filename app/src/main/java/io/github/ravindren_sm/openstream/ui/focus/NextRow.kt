@@ -6,6 +6,7 @@ import androidx.compose.ui.focus.FocusPropertiesModifierNode
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.node.GlobalPositionAwareModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.TraversableNode
@@ -13,8 +14,11 @@ import androidx.compose.ui.node.findNearestAncestor
 import androidx.compose.ui.platform.InspectorInfo
 import kotlin.math.abs
 
-/** One focusable element's place on the screen, as [NextRow] sees it. */
-internal class RowSpot(val id: String, val bounds: Rect)
+/**
+ * One focusable element's place on the screen, as [NextRow] sees it. [visible] is the part not scrolled out of its list; for
+ * an element wholly out of view it is the full [bounds].
+ */
+internal class RowSpot(val id: String, val bounds: Rect, val visible: Rect = bounds)
 
 /**
  * Up and Down never jump over a row.
@@ -40,14 +44,18 @@ internal object NextRow {
         fun gap(r: Rect) = if (down) r.top - from.bottom else from.top - r.bottom
         val inPath = others.filter { it.bounds.width > 0f && it.bounds.height > 0f && gap(it.bounds) >= -SLACK_PX && it.bounds.left < from.right && it.bounds.right > from.left }
         val nearest = inPath.minByOrNull { gap(it.bounds) } ?: return null
-        // The same row: anything that starts before the middle of the nearest element (cards in a row can differ a little in height).
-        val row = inPath.filter { gap(it.bounds) <= gap(nearest.bounds) + nearest.bounds.height / 2 }
+        // The same row: the parts in view lie mostly side by side (cards in a row can differ in height). Full bounds would not do:
+        // tall cards scrolled partly under the tab bar reach behind it, and the bar would count as part of their row.
+        val row = inPath.filter { sideBySide(it.visible, nearest.visible) }
         fun wider(a: Rect, b: Rect) = b.width > 0f && a.width >= b.width * WIDE_RATIO
         val first = row.minByOrNull { it.bounds.left } ?: return null
         if (wider(from, first.bounds)) return first.id
         val pick = row.minByOrNull { abs(it.bounds.center.x - from.center.x) } ?: return null
         return pick.id.takeIf { wider(pick.bounds, from) }
     }
+
+    private fun sideBySide(a: Rect, b: Rect): Boolean =
+        minOf(a.bottom, b.bottom) - maxOf(a.top, b.top) >= minOf(a.height, b.height) / 2
 }
 
 /**
@@ -82,6 +90,9 @@ internal class NextRowNode(var id: String, var memory: FocusMemory, var inLazyLi
         return Rect(centre - half, centre + half)
     }
 
+    /** The part of the element its list shows, or [full] when none of it is in view. */
+    private fun visible(full: Rect): Rect = coordinates?.takeIf { it.isAttached }?.boundsInRoot()?.takeIf { it.width > 0f && it.height > 0f } ?: full
+
     private fun layer(): Any? = findNearestAncestor(LAYER_KEY)
     private fun inRow(): Boolean = findNearestAncestor(ROW_KEY) != null
 
@@ -90,7 +101,7 @@ internal class NextRowNode(var id: String, var memory: FocusMemory, var inLazyLi
         if (memory.focusedId != id || (inLazyList && !inRow())) return
         val from = bounds() ?: return
         val layer = layer()
-        val others = memory.spots.mapNotNull { n -> if (n === this || n.id == id || n.layer() !== layer) null else n.bounds()?.let { RowSpot(n.id, it) } }
+        val others = memory.spots.mapNotNull { n -> if (n === this || n.id == id || n.layer() !== layer) null else n.bounds()?.let { RowSpot(n.id, it, n.visible(it)) } }
         NextRow.target(from, others, down = true)?.let { focusProperties.down = memory.requesterFor(it) }
         NextRow.target(from, others, down = false)?.let { focusProperties.up = memory.requesterFor(it) }
     }
