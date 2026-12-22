@@ -81,6 +81,12 @@ class ShowDetailState(val show: VodItem, private val catalog: VodCatalog) {
         private set
     val episodeListState = LazyListState()
 
+    /** The button the page leads with: Resume (or Up next) for a show in progress, else Play. */
+    var primaryButtonId: String by mutableStateOf(SHOW_PLAY_ID)
+        internal set
+    /** The highlight has moved on to Resume once; from then on it is the viewer's. */
+    internal var ledToResume = false
+
     /** Set just before the player opens. */
     var playTarget: PlayTarget? by mutableStateOf(null)
 
@@ -281,6 +287,15 @@ fun ShowDetailScreen(
     }
     val resumeOrNextLabel = if (resumableIdx >= 0) "Resume" else "Up next"
     val showResumeOrNext = loadedEpisodes.isNotEmpty() && (resumableIdx >= 0 || nextUnwatchedIdx >= 0)
+    // The page opens on Play, before the episodes are known. When Resume turns up and the highlight is still on Play, it moves there.
+    LaunchedEffect(showResumeOrNext) {
+        state.primaryButtonId = if (showResumeOrNext) SHOW_RESUME_ID else SHOW_PLAY_ID
+        if (showResumeOrNext && !state.ledToResume) {
+            repeat(2) { withFrameNanos { } }
+            state.ledToResume = true
+            if (memory.focusedId == SHOW_PLAY_ID) memory.tryFocus(SHOW_RESUME_ID)
+        }
+    }
 
     Box(modifier.fillMaxSize()) {
         Row(
@@ -299,7 +314,7 @@ fun ShowDetailScreen(
                 }
                 show.description?.let { Text(PortalText.decodeEntities(it), style = Tokens.Body, color = Tokens.TextPrimary, maxLines = 3) }
                 // Up from the seasons comes back to Play, not to the button nearest the middle of the (wide) season tab.
-                Row(Modifier.keepHorizontalFocus(memory, SHOW_PLAY_ID), horizontalArrangement = Arrangement.spacedBy(Spacing.S2), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.keepHorizontalFocus(memory, state.primaryButtonId), horizontalArrangement = Arrangement.spacedBy(Spacing.S2), verticalAlignment = Alignment.CenterVertically) {
                     OsFocusable(id = SHOW_PLAY_ID, memory = memory, variant = FocusVariant.BUTTON, onSelect = {
                         if (state.episodes.items.isEmpty()) actionState = EpisodeActionState.Notice("Episodes are still loading.")
                         else scope.launch { withContext(Dispatchers.IO) { state.firstEpisode() }?.let { playEpisode(0, it, SHOW_PLAY_ID) } }

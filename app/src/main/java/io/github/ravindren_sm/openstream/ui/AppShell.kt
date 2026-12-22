@@ -52,7 +52,6 @@ import io.github.ravindren_sm.openstream.ui.components.PosterLoader
 import io.github.ravindren_sm.openstream.ui.screens.SettingsModel
 import io.github.ravindren_sm.openstream.ui.screens.SettingsScreen
 import io.github.ravindren_sm.openstream.ui.screens.DETAIL_PLAY_ID
-import io.github.ravindren_sm.openstream.ui.screens.SHOW_PLAY_ID
 import io.github.ravindren_sm.openstream.ui.focus.enterAt
 import androidx.compose.ui.focus.FocusDirection
 import io.github.ravindren_sm.openstream.data.NextEpisodeFinder
@@ -1153,7 +1152,7 @@ fun AppShell(
                             detail.playTarget = target
                             openVodPlayer(mapOf("play" to "episode"), returnFocusId = returnFocusId)
                         },
-                        modifier = Modifier.enterAt(memory, setOf(FocusDirection.Down)) { SHOW_PLAY_ID },
+                        modifier = Modifier.enterAt(memory, setOf(FocusDirection.Down)) { detail.primaryButtonId },
                     )
                 }
             } } else if (stack.current.route == Route.FAVORITES) { ScreenPart {

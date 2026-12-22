@@ -94,7 +94,7 @@ game is listed with its channel and start time; Select plays it).
 | PIN pad, backup, saved-search editor | Back threw the highlight to the tab bar. | Built into the layer helper for every dialog. |
 
 Not walked on the TV: what lies behind the household PIN (profile edit, PIN change), a Kids profile, and Setup (the portal settings
-were left alone). A newcomer with a show in progress still lands on Play, not on Resume beside it.
+were left alone). Added afterwards: a show in progress opens with Resume highlighted instead of Play.
 
 Next run (playback, prepared, not yet run): `docs/ux-runs/next-playback-run.md`.
 

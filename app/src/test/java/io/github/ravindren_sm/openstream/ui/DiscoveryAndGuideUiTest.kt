@@ -1,5 +1,8 @@
 package io.github.ravindren_sm.openstream.ui
 
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 import android.content.Context
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -369,6 +372,7 @@ class DiscoveryAndGuideUiTest {
             var resumedTarget: PlayTarget? = null
             val memory = FocusMemory()
             val completed = setOf(ResumeKeys.episode("sh1", "s1", "e1"))
+            var shownCompleted by mutableStateOf(emptySet<String>())
 
             rule.setContent {
                 OpenStreamTheme {
@@ -379,7 +383,7 @@ class DiscoveryAndGuideUiTest {
                         resume = resume,
                         memory = memory,
                         onPlay = { _, _ -> },
-                        completedKeys = completed,
+                        completedKeys = shownCompleted,
                         onToggleEpisodeWatched = { ep, watched -> epToggled = ep to watched },
                         onToggleSeasonWatched = { s, eps, watched -> seasonToggled = Triple(s, eps, watched) },
                         onResumeNext = { t, _ -> resumedTarget = t },
@@ -391,7 +395,14 @@ class DiscoveryAndGuideUiTest {
                 rule.onAllNodesWithText("Episode 1").fetchSemanticsNodes().isNotEmpty()
             }
 
+            // Nothing watched yet: Play is the only choice. Then the watch history arrives.
+            rule.onNodeWithTag("show-play").requestFocus()
+            rule.runOnIdle { assertEquals("show-play", state.primaryButtonId); shownCompleted = completed }
             rule.onNodeWithText("Watched").assertIsDisplayed()
+
+            // A show in progress leads with Resume / Up next once; after that the highlight is the viewer's.
+            rule.waitUntil(timeoutMillis = 5_000) { memory.focusedId == SHOW_RESUME_ID }
+            assertEquals(SHOW_RESUME_ID, state.primaryButtonId)
 
             rule.onNodeWithTag(episodeFocusId(1)).requestFocus()
             rule.onNodeWithTag(episodeFocusId(1)).performKeyInput {
