@@ -1125,6 +1125,7 @@ fun AppShell(
                         onShowVersions = if (showVersions.size > 1) ({ pickerOpen = true }) else null, versionCount = showVersions.size,
                         favorite = favorites.isVod(detail.show), onToggleFavorite = { favorites.toggleVod(detail.show) },
                         completedKeys = showCompletedKeys,
+                        watchingSeason = { repo.historyForTitle(profileId, detail.show.id).maxByOrNull { it.updatedAt }?.let { NextEpisodeLogic.parseKey(it.resumeKey)?.second } },
                         onToggleEpisodeWatched = { ep, watched ->
                             val season = detail.seasons.getOrNull(detail.selectedSeason)
                             if (season != null && profileId > 0L) {

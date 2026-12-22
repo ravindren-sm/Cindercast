@@ -1,5 +1,7 @@
 package io.github.ravindren_sm.openstream.ui.screens
 
+import io.github.ravindren_sm.openstream.provider.VodPage
+import io.github.ravindren_sm.openstream.data.NextEpisodeLogic
 import androidx.activity.compose.BackHandler
 import io.github.ravindren_sm.openstream.ui.focus.trapFocus
 import io.github.ravindren_sm.openstream.ui.focus.keepHorizontalFocus
@@ -82,10 +84,17 @@ class ShowDetailState(val show: VodItem, private val catalog: VodCatalog) {
     /** Set just before the player opens. */
     var playTarget: PlayTarget? by mutableStateOf(null)
 
-    /** Loads the seasons and selects the first. Blocking: call off the main thread. */
-    fun loadSeasons() {
+    /**
+     * Loads the seasons, first to last whatever the portal's order, and selects the one with id [watching] (the season last
+     * watched), else the first. Blocking: call off the main thread.
+     */
+    fun loadSeasons(watching: String? = null) {
         when (val r = catalog.seasons(show)) {
-            is CatalogResult.Ok -> { seasonsState = SeasonsState.Loaded(r.value); selectSeason(0, resetScroll = false) }
+            is CatalogResult.Ok -> {
+                val ordered = NextEpisodeLogic.inNumberOrder(r.value) { NextEpisodeLogic.seasonNumber(it.name) }
+                seasonsState = SeasonsState.Loaded(ordered)
+                selectSeason(ordered.indexOfFirst { it.id == watching }.coerceAtLeast(0), resetScroll = false)
+            }
             is CatalogResult.Failed -> seasonsState = SeasonsState.Failed(r.message)
         }
     }
@@ -93,8 +102,40 @@ class ShowDetailState(val show: VodItem, private val catalog: VodCatalog) {
     fun selectSeason(index: Int, resetScroll: Boolean = true) {
         val season = seasons.getOrNull(index) ?: return
         selectedSeason = index
-        episodes = PagedTitles { page -> catalog.episodes(show, season, page) }
+        episodes = PagedTitles { page -> if (page == 1) wholeSeason(season) else catalog.episodes(show, season, page) }
         if (resetScroll) episodeListState.requestScrollToItem(0)
+    }
+
+    /**
+     * The season's episodes, first to last, as one page. Portals list the newest first and in parts, which made Play start a new
+     * show at its latest episode, and "Up next" and "Mark season watched" see only a part of it. A season of more than
+     * [WHOLE_SEASON_PAGES] pages (daily shows) stays as the portal lists it and loads as the viewer scrolls.
+     */
+    private fun wholeSeason(season: VodItem): CatalogResult<VodPage> {
+        val answer = catalog.episodes(show, season, 1)
+        val first = (answer as? CatalogResult.Ok)?.value ?: return answer
+        val all = first.items.toMutableList()
+        if (first.pageSize > 0 && first.totalItems > first.pageSize * WHOLE_SEASON_PAGES) return CatalogResult.Ok(first)
+        var page = 1
+        while (page < WHOLE_SEASON_PAGES && all.size < first.totalItems) {
+            // Part of a season in the wrong order would mislead: without every page, keep to the portal's own order and paging.
+            val more = (catalog.episodes(show, season, ++page) as? CatalogResult.Ok)?.value ?: return CatalogResult.Ok(first)
+            val known = all.mapTo(HashSet()) { it.id }
+            if (!all.addAll(more.items.filter { it.id !in known })) break
+        }
+        return CatalogResult.Ok(VodPage(1, NextEpisodeLogic.inNumberOrder(all) { NextEpisodeLogic.episodeNumber(it.name) }, all.size, all.size))
+    }
+
+    /** The first episode of the selected season, also when the list is a long one shown newest first. Blocking. */
+    fun firstEpisode(): VodItem? {
+        val loaded = episodes.items
+        val total = episodes.total ?: return loaded.firstOrNull()
+        val season = seasons.getOrNull(selectedSeason)
+        val size = loaded.size
+        if (season == null || size == 0 || size >= total) return loaded.firstOrNull()
+        val first = (catalog.episodes(show, season, 1) as? CatalogResult.Ok)?.value ?: return loaded.first()
+        val last = (catalog.episodes(show, season, (total + first.pageSize - 1) / first.pageSize) as? CatalogResult.Ok)?.value?.items.orEmpty()
+        return NextEpisodeLogic.inNumberOrder(first.items + last) { NextEpisodeLogic.episodeNumber(it.name) }.firstOrNull()
     }
 
     /** The playable files of [episode] in the selected season. Blocking. */
@@ -141,6 +182,7 @@ fun episodeFocusId(index: Int) = "episode-$index"
 private fun fileFocusId(index: Int) = "file-$index"
 
 private const val PREFETCH_EPISODES = 6
+private const val WHOLE_SEASON_PAGES = 10
 
 private sealed interface EpisodeActionState {
     data object Idle : EpisodeActionState
@@ -176,13 +218,14 @@ fun ShowDetailScreen(
     onToggleEpisodeWatched: (VodItem, Boolean) -> Unit = { _, _ -> },
     onToggleSeasonWatched: (VodItem, List<VodItem>, Boolean) -> Unit = { _, _, _ -> },
     onResumeNext: ((PlayTarget, String) -> Unit)? = null,
+    watchingSeason: suspend () -> String? = { null },
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
     var actionState by remember { mutableStateOf<EpisodeActionState>(EpisodeActionState.Idle) }
 
     LaunchedEffect(connected) {
-        if (connected && !state.seasonsLoaded) withContext(Dispatchers.IO) { state.loadSeasons() }
+        if (connected && !state.seasonsLoaded) withContext(Dispatchers.IO) { state.loadSeasons(watchingSeason()) }
     }
 
     fun playEpisode(
@@ -226,7 +269,10 @@ fun ShowDetailScreen(
     }
     val resumableIdx = loadedEpisodes.indexOfFirst { ep -> state.resumeKeyFor(ep)?.let(resume::get) != null }
     val nextUnwatchedIdx = if (completedKeys.isNotEmpty()) {
-        loadedEpisodes.indexOfFirst { ep -> state.resumeKeyFor(ep) !in completedKeys }
+        // The one after the last watched, not an earlier one that was skipped; failing that, any not watched yet.
+        val last = loadedEpisodes.indexOfLast { ep -> state.resumeKeyFor(ep) in completedKeys }
+        (last + 1..loadedEpisodes.lastIndex).firstOrNull { state.resumeKeyFor(loadedEpisodes[it]) !in completedKeys }
+            ?: loadedEpisodes.indexOfFirst { ep -> state.resumeKeyFor(ep) !in completedKeys }
     } else -1
     val resumeOrNextIdx = when {
         resumableIdx >= 0 -> resumableIdx
@@ -255,7 +301,8 @@ fun ShowDetailScreen(
                 // Up from the seasons comes back to Play, not to the button nearest the middle of the (wide) season tab.
                 Row(Modifier.keepHorizontalFocus(memory, SHOW_PLAY_ID), horizontalArrangement = Arrangement.spacedBy(Spacing.S2), verticalAlignment = Alignment.CenterVertically) {
                     OsFocusable(id = SHOW_PLAY_ID, memory = memory, variant = FocusVariant.BUTTON, onSelect = {
-                        state.episodes.items.firstOrNull()?.let { playEpisode(0, it) } ?: run { actionState = EpisodeActionState.Notice("Episodes are still loading.") }
+                        if (state.episodes.items.isEmpty()) actionState = EpisodeActionState.Notice("Episodes are still loading.")
+                        else scope.launch { withContext(Dispatchers.IO) { state.firstEpisode() }?.let { playEpisode(0, it, SHOW_PLAY_ID) } }
                     }) { _ ->
                         Text("Play", style = Tokens.TitleMedium, color = Tokens.TextPrimary,
                             modifier = Modifier.padding(horizontal = Spacing.S3, vertical = Spacing.S1))
@@ -303,7 +350,7 @@ fun ShowDetailScreen(
                 }
                 when (val ss = state.seasonsState) {
                     is SeasonsState.Failed -> Retry(ss.message, memory) {
-                        scope.launch { withContext(Dispatchers.IO) { state.loadSeasons() } }
+                        scope.launch { withContext(Dispatchers.IO) { state.loadSeasons(watchingSeason()) } }
                     }
                     SeasonsState.Loading -> Text(if (connected) "Loading seasons…" else "Waiting for the portal connection…", style = Tokens.BodyLarge, color = Tokens.TextSecondary)
                     is SeasonsState.Loaded -> if (ss.seasons.isEmpty()) {

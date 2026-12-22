@@ -77,5 +77,24 @@ categories opened with focus on the wrong category; all fixed and checked on the
 found; Select latency right after scrolling Live TV not measured. Add a charter: **Find tonight's NFL game** (Sports, NFL, the
 game is listed with its channel and start time; Select plays it).
 
+2026-12-21, every path on the TV plus a newcomer's searches (all fixed and checked on the TV unless noted):
+
+| Path | Finding | Fix |
+|---|---|---|
+| Search | "hindi movies", "english comedy shows", "bollywood" gave nothing or unrelated titles. | Phrases are understood and listed from the title index, films made in that language first, best known first. |
+| Search | "walle", "spiderman", "kabhi kushi kabhi gam" found nothing. | "Similar titles" row for other spellings; the same name written differently comes first. |
+| Search | Channels were never found and each search waited about 7 s: the channel list had outgrown its 8 MB cap. | Read entry by entry, ahead of the first search. |
+| Search | Results of the previous text stayed up under a new one. | Kept only while typing on. |
+| Home | Up skipped Continue watching. | Rule for rows of different widths. |
+| Movies, Shows, Live TV | Saved filters narrowed the lists without saying so. | A notice with "Show everything"; the list returns to its top. |
+| Show page | Play on a new show started its newest episode; "Up next" and "Mark season watched" saw part of a season. | Seasons load whole, first to last; the page opens on the season being watched. |
+| Live player | A missing piece of a running stream was shown as "not available right now". | Joins again at the live edge (covered by unit tests; the 404 itself did not recur on the TV). |
+| Mini-player | Started from Search it went on unseen. | Opens Live TV with it; every other page stops it. |
+| Multi-view | From a lone channel only that channel could be picked. | Favorites and the loaded group are offered (unit test only). |
+| PIN pad, backup, saved-search editor | Back threw the highlight to the tab bar. | Built into the layer helper for every dialog. |
+
+Not walked on the TV: what lies behind the household PIN (profile edit, PIN change), a Kids profile, and Setup (the portal settings
+were left alone). A newcomer with a show in progress still lands on Play, not on Resume beside it.
+
 Next run (playback, prepared, not yet run): `docs/ux-runs/next-playback-run.md`.
 

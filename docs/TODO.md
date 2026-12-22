@@ -120,6 +120,9 @@ info banner and mini channel list, a time-grid guide, themes, transitions, strea
 - Profiles manager: the new Back button has not been checked on the TV (it needs the household PIN).
 - Live preview inset (Sports lists): not stress-tested (fast zapping, Back during preview, low memory).
 - Soccer titles that carry no team names are listed under Shows instead of games; the title rule needs a look at real examples.
+- Show page: with an episode in progress the highlight starts on Play (episode 1), not on Resume beside it.
+- "Best known" in phrase searches needs IMDb's vote counts: a device that downloaded the ratings before 2026-12-21 has to press Update once
+  (Settings, Metadata & Memory). Done on the owner's TV.
 - Saved searches as a Home row: not built (the Saved tab and its editor are done and checked on the TV).
 
 ## Environment notes
