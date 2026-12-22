@@ -606,7 +606,7 @@ private fun VodQuickBarOverlay(
         modifier = Modifier
             .testTag(VOD_QUICK_BAR_TAG)
             .fillMaxSize()
-            .trapFocus()
+            .trapFocus(memory)
             .onPreviewKeyEvent { e ->
                 when {
                     e.key == Key.Back -> {

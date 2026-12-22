@@ -51,4 +51,15 @@ class PlaybackRecoveryTest {
         r.reset()
         assertTrue(r.shouldRecover(PlaybackException.ERROR_CODE_DECODING_FAILED))
     }
+
+    @Test fun `a stream that was playing rejoins when a piece of it is gone, a few times only`() {
+        var now = 0L
+        val r = PlaybackRecovery(nowMillis = { now })
+        assertFalse(r.shouldRejoin(404, hadPlayed = false))
+        assertFalse(r.shouldRejoin(500, hadPlayed = true)); assertFalse(r.shouldRejoin(null, hadPlayed = true))
+        assertTrue(r.shouldRejoin(404, hadPlayed = true)); r.reset(); assertTrue(r.shouldRejoin(403, hadPlayed = true)); r.reset()
+        assertFalse(r.shouldRejoin(404, hadPlayed = true))
+        now += 61_000
+        assertTrue(r.shouldRejoin(404, hadPlayed = true))
+    }
 }

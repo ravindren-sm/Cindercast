@@ -54,4 +54,11 @@ class MultiViewStateTest {
         assertEquals("3", single.leftChannel.id)
         assertEquals("2", single.rightChannel?.id)
     }
+
+    @Test fun `the picker offers something else to watch beside a lone channel`() {
+        fun c(id: String, name: String) = LiveChannel(id, id, name, null)
+        val lone = listOf(c("1", "BLUEY FHD"), c("2", "BLUEY HD")); val group = listOf(c("3", "NEWS"), c("1", "BLUEY FHD"))
+        assertEquals(listOf("1", "2", "9", "3"), io.github.ravindren_sm.openstream.data.multiViewChoices(lone, listOf(c("9", "FAV")), group).map { it.id })
+        assertEquals(group, io.github.ravindren_sm.openstream.data.multiViewChoices(group, listOf(c("9", "FAV")), lone))
+    }
 }

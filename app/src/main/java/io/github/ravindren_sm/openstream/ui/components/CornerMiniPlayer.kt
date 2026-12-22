@@ -1,5 +1,6 @@
 package io.github.ravindren_sm.openstream.ui.components
 
+import io.github.ravindren_sm.openstream.data.LiveRejoin
 import android.view.ViewGroup
 import androidx.annotation.OptIn
 import androidx.compose.foundation.BorderStroke
@@ -73,6 +74,11 @@ fun CornerMiniPlayer(
     val shape = RoundedCornerShape(Radii.Md)
     var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
     var groupHasFocus by remember { mutableStateOf(false) }
+
+    DisposableEffect(controller.player) {
+        val rejoin = controller.player?.let { p -> LiveRejoin(p).also(p::addListener) }
+        onDispose { rejoin?.stop() }
+    }
 
     DisposableEffect(Unit) {
         onDispose {

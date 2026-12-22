@@ -31,11 +31,30 @@ class PlaybackRecovery(
         return true
     }
 
+    private val rejoins = ArrayDeque<Long>()
+
+    /**
+     * True if a live stream that answered with [http] should be joined again at its live edge; records it. A piece of a stream that
+     * had been playing ([hadPlayed]) is gone once the short live window has moved past it (a pause, a slow moment, a switch
+     * between full screen and mini-player): that says nothing about the channel. A stream that never played is really not there.
+     * At most [MAX_REJOINS] a minute, and [reset] does not clear them, so a channel that keeps failing is given up.
+     */
+    fun shouldRejoin(http: Int?, hadPlayed: Boolean): Boolean {
+        if (!hadPlayed || http !in GONE) return false
+        val now = nowMillis()
+        while (rejoins.isNotEmpty() && now - rejoins.first() > 60_000) rejoins.removeFirst()
+        if (rejoins.size >= MAX_REJOINS) return false
+        rejoins.addLast(now)
+        return true
+    }
+
     /** Forget earlier attempts: a new title or channel starts with a clean slate. */
     fun reset() = attempts.clear()
 
     companion object {
         const val RETRY_DELAY_MILLIS = 1_500L
+        private const val MAX_REJOINS = 2
+        private val GONE = setOf(403, 404, 410)
 
         val RECOVERABLE: Set<Int> = setOf(
             PlaybackException.ERROR_CODE_DECODING_FAILED,

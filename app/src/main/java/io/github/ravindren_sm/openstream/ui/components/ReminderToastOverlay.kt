@@ -52,7 +52,7 @@ fun ReminderToastOverlay(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .trapFocus()
+            .trapFocus(memory)
             .padding(horizontal = Spacing.SafeHorizontal, vertical = Spacing.SafeVertical),
         contentAlignment = Alignment.BottomCenter,
     ) {

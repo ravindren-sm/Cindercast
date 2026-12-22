@@ -58,7 +58,7 @@ fun SleepTimerOverlay(
             .testTag(SLEEP_TIMER_OVERLAY_TAG)
             .fillMaxSize()
             .background(Tokens.BgCanvas.copy(alpha = 0.70f))
-            .trapFocus()
+            .trapFocus(memory)
             .onPreviewKeyEvent { e ->
                 if (e.key == Key.Back) {
                     if (e.type == KeyEventType.KeyUp) onClose()

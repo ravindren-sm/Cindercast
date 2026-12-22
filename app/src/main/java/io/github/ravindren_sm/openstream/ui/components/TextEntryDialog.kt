@@ -104,7 +104,7 @@ fun TextEntryDialog(
 
     LaunchedEffect(Unit) { shown = true; withFrameNanos { }; memory.tryFocus("entry-field") }
     BackHandler { companionServer?.stop(); onCancel() }
-    Box(Modifier.fillMaxSize().trapFocus().background(Tokens.BgCanvas.copy(alpha = 0.92f)), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxSize().trapFocus(memory).background(Tokens.BgCanvas.copy(alpha = 0.92f)), contentAlignment = Alignment.Center) {
         AnimatedVisibility(
             visible = shown,
             enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.96f, animationSpec = tween(180, easing = CubicBezierEasing(0.23f, 1f, 0.32f, 1f))),

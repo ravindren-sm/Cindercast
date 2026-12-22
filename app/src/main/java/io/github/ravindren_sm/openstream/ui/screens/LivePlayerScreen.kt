@@ -278,6 +278,8 @@ fun LivePlayerScreen(
     var playbackState: LivePlaybackState by remember { mutableStateOf(if (claimed != null) LivePlaybackState.Playing else LivePlaybackState.Resolving) }
     var buffering by remember { mutableStateOf(false) }
     var attempt by remember { mutableIntStateOf(0) }
+    /** This stream has shown a picture; a missing piece of it is then no reason to call the channel unavailable. */
+    var hadPlayed by remember { mutableStateOf(claimed != null) }
     var overlayTick by remember { mutableIntStateOf(0) }
     var overlayVisible by remember { mutableStateOf(true) }
     var paused by remember { mutableStateOf(claimed?.isPaused ?: false) }
@@ -374,6 +376,7 @@ fun LivePlayerScreen(
             override fun onPlaybackStateChanged(state: Int) {
                 buffering = state == Player.STATE_BUFFERING
                 if (state == Player.STATE_READY) {
+                    hadPlayed = true
                     channel?.id?.let(effectiveHealth::markHealthy)
                     if (playbackState is LivePlaybackState.Recovering) {
                         playbackState = LivePlaybackState.Playing
@@ -397,6 +400,12 @@ fun LivePlayerScreen(
                     player.seekToDefaultPosition(); player.prepare(); return
                 }
                 val http = (error.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode
+                if (recovery.shouldRejoin(http, hadPlayed)) {
+                    // The live window moved past the playhead, or the link ran out: ask for a new one and go on at the live edge.
+                    playbackState = LivePlaybackState.Recovering
+                    attempt++
+                    return
+                }
                 if (!StreamFallbackController.isTerminalHttpStatus(http) && recovery.shouldRecover(error.errorCode)) {
                     // A momentary failure: rejoin the live edge without the viewer doing anything.
                     playbackState = LivePlaybackState.Recovering
@@ -485,7 +494,7 @@ fun LivePlayerScreen(
     LaunchedEffect(channel?.id, attempt) {
         recoveryJob[0]?.cancel(); recoveryJob[0] = null
         if (channel == null) { playbackState = LivePlaybackState.Failed("This channel is not available."); return@LaunchedEffect }
-        if (pendingClaimedRestore && claimed != null && channel.id == claimed.channel.id && attempt == 0) {
+        if (pendingClaimedRestore && claimed != null && channel.id == claimed.channel.id && attempt == 0 && claimed.player?.playerError == null) {
             pendingClaimedRestore = false
             playbackState = LivePlaybackState.Playing
             paused = claimed.isPaused
@@ -496,6 +505,7 @@ fun LivePlayerScreen(
         playbackState = LivePlaybackState.Resolving
         recovery.reset()
         player.stop()
+        hadPlayed = false
         currentStreamUrl = null
         // Reset video overrides and, when the new channel has no saved preference, clear any prior channel's track overrides/subtitle disable state.
         val savedPref = if (trackPrefs != null && trackKey != null) trackPrefs.get(trackKey) else null

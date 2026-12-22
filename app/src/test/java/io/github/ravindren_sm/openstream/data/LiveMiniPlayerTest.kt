@@ -1,5 +1,6 @@
 package io.github.ravindren_sm.openstream.data
 
+import io.github.ravindren_sm.openstream.nav.NavStack
 import io.github.ravindren_sm.openstream.nav.Route
 import io.github.ravindren_sm.openstream.provider.LiveChannel
 import org.junit.Assert.assertEquals
@@ -25,6 +26,18 @@ class LiveMiniPlayerTest {
 
     private fun ch(id: String, name: String = "Channel $id") =
         LiveChannel(id = id, number = id, name = name, cmd = "ffmpeg http://127.0.0.1/live/$id")
+
+    @Test fun `minimizing leads to a page that shows it, and any other page stops it`() {
+        fun playerOpenedFrom(tab: Route) = NavStack.start().let { if (tab == Route.HOME) it else it.enterTab(tab) }.navigate(Route.LIVE_PLAYER, currentFocusId = null)
+        for (tab in listOf(Route.HOME, Route.SEARCH, Route.SPORTS, Route.FAVORITES, Route.LIVE_TV)) assertEquals(Route.LIVE_TV, playerOpenedFrom(tab).afterMinimize().current.route)
+        assertEquals(Route.TV_GUIDE, playerOpenedFrom(Route.TV_GUIDE).afterMinimize().current.route)
+        for (route in Route.entries) {
+            val controller = LiveMiniPlayerController(); val handle = FakeHandle()
+            controller.startOrUpdate(channel = ch("1"), channels = listOf(ch("1")), index = 0, streamUrl = "http://127.0.0.1/x.m3u8", handle = handle)
+            controller.onRouteChanged(route)
+            assertEquals(route.name, route in setOf(Route.LIVE_TV, Route.TV_GUIDE, Route.LIVE_PLAYER), controller.isActive)
+        }
+    }
 
     @Test fun `startOrUpdate sets state and claimForFullScreen transfers without releasing`() {
         val controller = LiveMiniPlayerController()

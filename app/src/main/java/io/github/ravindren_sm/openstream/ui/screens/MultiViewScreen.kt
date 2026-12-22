@@ -1,5 +1,6 @@
 package io.github.ravindren_sm.openstream.ui.screens
 
+import io.github.ravindren_sm.openstream.data.LiveRejoin
 import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
@@ -47,8 +48,6 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.media3.common.PlaybackException
-import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
@@ -116,22 +115,14 @@ fun MultiViewScreen(
     }
 
     // Release both capped players on exit.
+    val leftRejoin = remember { LiveRejoin(leftPlayer) { leftError = "Stream unavailable" } }
+    val rightRejoin = remember { LiveRejoin(rightPlayer) { rightError = "Stream unavailable" } }
     DisposableEffect(leftPlayer, rightPlayer) {
-        val leftListener = object : Player.Listener {
-            override fun onPlayerError(error: PlaybackException) {
-                leftError = "Stream unavailable"
-            }
-        }
-        val rightListener = object : Player.Listener {
-            override fun onPlayerError(error: PlaybackException) {
-                rightError = "Stream unavailable"
-            }
-        }
-        leftPlayer.addListener(leftListener)
-        rightPlayer.addListener(rightListener)
+        leftPlayer.addListener(leftRejoin)
+        rightPlayer.addListener(rightRejoin)
         onDispose {
-            leftPlayer.removeListener(leftListener)
-            rightPlayer.removeListener(rightListener)
+            leftRejoin.stop()
+            rightRejoin.stop()
             leftPlayer.release()
             rightPlayer.release()
         }
@@ -159,6 +150,7 @@ fun MultiViewScreen(
     // Resolve and play LEFT pane channel.
     LaunchedEffect(state.leftChannel.id) {
         leftError = null
+        leftRejoin.newStream()
         leftPlayer.stop()
         leftPlayer.clearMediaItems()
         when (val link = withContext(Dispatchers.IO) { playback.resolve(state.leftChannel) }) {
@@ -176,6 +168,7 @@ fun MultiViewScreen(
     LaunchedEffect(state.rightChannel?.id) {
         val ch = state.rightChannel
         rightError = null
+        rightRejoin.newStream()
         rightPlayer.stop()
         rightPlayer.clearMediaItems()
         if (ch == null) return@LaunchedEffect
@@ -420,7 +413,7 @@ private fun MultiViewChannelPicker(
             .testTag(MULTIVIEW_PICKER_TAG)
             .fillMaxSize()
             .background(Tokens.BgCanvas.copy(alpha = 0.72f))
-            .trapFocus()
+            .trapFocus(memory)
             .onPreviewKeyEvent { e ->
                 if (e.key == Key.Back) {
                     if (e.type == KeyEventType.KeyUp) onClose()

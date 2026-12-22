@@ -71,7 +71,7 @@ fun PinDialog(
     }
     fun add(d: Char) { if (busy || entry.length >= 4) return; entry += d; if (entry.length == 4) submit(entry) }
 
-    Box(Modifier.fillMaxSize().trapFocus().background(Tokens.BgCanvas.copy(alpha = 0.92f)), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxSize().trapFocus(memory).background(Tokens.BgCanvas.copy(alpha = 0.92f)), contentAlignment = Alignment.Center) {
         AnimatedVisibility(
             visible = shown,
             enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.96f, animationSpec = tween(180, easing = CubicBezierEasing(0.23f, 1f, 0.32f, 1f))),

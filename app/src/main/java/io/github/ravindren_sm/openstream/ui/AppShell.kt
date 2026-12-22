@@ -173,6 +173,8 @@ import io.github.ravindren_sm.openstream.data.ConnectionTester
 import io.github.ravindren_sm.openstream.data.DownloadResult
 import io.github.ravindren_sm.openstream.data.InstallLaunchResult
 import io.github.ravindren_sm.openstream.data.LiveMiniPlayerController
+import io.github.ravindren_sm.openstream.data.MINI_PLAYER_ROUTES
+import io.github.ravindren_sm.openstream.data.afterMinimize
 import io.github.ravindren_sm.openstream.data.SleepTimerController
 import io.github.ravindren_sm.openstream.data.SportsReminderLogic
 import io.github.ravindren_sm.openstream.data.StreamHealthRegistry
@@ -842,7 +844,7 @@ fun AppShell(
         if (isKids) return
         miniPlayer.stop()
         multiViewLeft = channel
-        multiViewChannels = channelList.ifEmpty { liveState.channels.items }
+        multiViewChannels = io.github.ravindren_sm.openstream.data.multiViewChoices(channelList.ifEmpty { listOf(channel) }, favorites.channels().map(FavoriteItems::toChannel), liveState.channels.items)
         stack = stack.navigate(Route.MULTI_VIEW, emptyMap(), currentFocusId = memory.focusedId)
     }
 
@@ -923,8 +925,7 @@ fun AppShell(
                     },
                     miniPlayer = if (isKids) null else miniPlayer,
                     onMinimizeToMiniPlayer = if (isKids) null else ({
-                        val prev = stack.goBack()
-                        stack = prev ?: NavStack.start(Route.LIVE_TV)
+                        stack = stack.afterMinimize()
                     }),
                     onOpenMultiView = if (isKids) null else ({ ch -> openMultiView(ch, activePlayerChannels.items) }),
                     trackPrefs = trackPrefs,
@@ -1443,7 +1444,7 @@ fun AppShell(
                 UnavailableScreen(message = "This screen is not available.")
             }
 
-            if (stack.current.route in setOf(Route.LIVE_TV, Route.TV_GUIDE) && miniPlayer.isActive) {
+            if (stack.current.route in MINI_PLAYER_ROUTES && miniPlayer.isActive) {
                 CornerMiniPlayer(
                     controller = miniPlayer,
                     memory = memory,

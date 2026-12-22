@@ -109,7 +109,7 @@ fun ProfilesScreen(model: ProfilesModel, memory: FocusMemory, startInManage: Boo
         })
     }
 
-    Box(modifier.fillMaxSize().trapFocus().background(Tokens.BgCanvas)) {
+    Box(modifier.fillMaxSize().trapFocus(memory).background(Tokens.BgCanvas)) {
         when (mode) {
             Mode.PICK -> Column(Modifier.fillMaxSize().padding(Spacing.SafeHorizontal), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                 LogoMark(Modifier.padding(bottom = Spacing.S3), size = 72.dp)

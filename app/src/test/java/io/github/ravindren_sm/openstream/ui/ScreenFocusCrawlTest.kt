@@ -57,6 +57,7 @@ import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -204,6 +205,31 @@ class ScreenFocusCrawlTest {
     }
 
     @Test fun home() { open(Route.HOME, "home-door-0"); assertClean() }
+    /** Moves the highlight to [id] and presses Select, as a remote does. */
+    private fun press(id: String) { rule.onNodeWithTag(id).requestFocus(); settle(); rule.onRoot().performKeyInput { pressKey(Key.DirectionCenter) }; settle() }
+
+    /** Closing the saved-search editor used to throw the highlight to the tab bar. */
+    @Test fun closingTheSavedSearchEditorReturnsToItsButton() {
+        open(Route.SAVED, "saved-new")
+        for (leave in listOf<() -> Unit>({ rule.runOnUiThread { back.onBackPressed() } }, { press("ss-cancel") })) {
+            press("saved-new"); await("ss-name"); settle()
+            leave(); settle()
+            assertEquals("saved-new", focused())
+        }
+    }
+
+    /** Every dialog hands the highlight back to the row that opened it (the PIN pad and the backup dialogs did not). */
+    @Test fun closingASettingsDialogReturnsToItsRow() {
+        open(Route.SETTINGS, "setting-rail-0")
+        for ((page, row) in listOf("setting-rail-7" to "setting-0", "setting-rail-7" to "setting-1", "setting-rail-0" to "setting-1")) {
+            press(page)
+            press(row)
+            assertTrue("$page $row opened nothing", focused() != row)
+            rule.runOnUiThread { back.onBackPressed() }; settle()
+            assertEquals("$page $row", row, focused())
+        }
+    }
+
     @Test fun searchEmpty() { open(Route.SEARCH, "search-sug-0"); assertClean() }
 
     @Test fun searchWithResultsAndSuggestions() {

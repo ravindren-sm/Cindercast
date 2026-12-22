@@ -149,7 +149,7 @@ fun BackupDialog(
     }
 
     Box(
-        Modifier.fillMaxSize().trapFocus().background(Tokens.BgCanvas.copy(alpha = 0.92f)),
+        Modifier.fillMaxSize().trapFocus(memory).background(Tokens.BgCanvas.copy(alpha = 0.92f)),
         contentAlignment = Alignment.Center,
     ) {
         AnimatedVisibility(

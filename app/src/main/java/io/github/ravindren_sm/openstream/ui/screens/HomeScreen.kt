@@ -298,7 +298,7 @@ private fun TileMenu(tile: ContinueTile, memory: FocusMemory, onChoose: (TileAct
         "Cancel" to null,
     )
     var index by remember { mutableIntStateOf(0) }
-    Box(Modifier.fillMaxSize().trapFocus().background(Tokens.BgCanvas.copy(alpha = 0.85f)), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxSize().trapFocus(memory).background(Tokens.BgCanvas.copy(alpha = 0.85f)), contentAlignment = Alignment.Center) {
         Column(
             Modifier.width(520.dp).background(Tokens.Surface1).padding(Spacing.S3)
                 .onPreviewKeyEvent { e ->

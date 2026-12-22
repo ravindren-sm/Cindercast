@@ -202,7 +202,7 @@ private fun SavedSearchEditor(initial: SavedSearch, isNew: Boolean, memory: Focu
     BackHandler(enabled = picker == null && !confirmDelete) { onCancel() }
     LaunchedEffect(Unit) { withFrameNanos { }; memory.tryFocus("ss-name") }
 
-    Box(Modifier.fillMaxSize().trapFocus().background(Tokens.BgCanvas)) {
+    Box(Modifier.fillMaxSize().trapFocus(memory).background(Tokens.BgCanvas)) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = Spacing.SafeHorizontal, vertical = Spacing.S3), verticalArrangement = Arrangement.spacedBy(Spacing.S1)) {
             Text(if (isNew) "New saved search" else "Edit saved search", style = Tokens.TitleLarge, color = Tokens.TextPrimary)
             OsTextField(

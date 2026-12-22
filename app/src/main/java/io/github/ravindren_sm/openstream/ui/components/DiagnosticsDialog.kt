@@ -67,7 +67,7 @@ fun DiagnosticsDialog(
         modifier = Modifier
             .fillMaxSize()
             .background(Tokens.BgCanvas.copy(alpha = 0.9f))
-            .trapFocus(),
+            .trapFocus(memory),
         contentAlignment = Alignment.Center,
     ) {
         Column(

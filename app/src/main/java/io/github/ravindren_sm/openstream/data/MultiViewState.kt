@@ -78,3 +78,10 @@ class MultiViewState(
         return next
     }
 }
+
+/**
+ * What the Multi-view picker offers. A channel opened from Search, a game or a favorite comes with its own versions only, which
+ * leaves nothing to watch beside it; then the [favorites] and the group last [loaded] in Live TV are offered too.
+ */
+fun multiViewChoices(given: List<LiveChannel>, favorites: List<LiveChannel>, loaded: List<LiveChannel>): List<LiveChannel> =
+    if (given.distinctBy { ChannelVersions.key(it.name).ifEmpty { it.id } }.size > 1) given else (given + favorites + loaded).distinctBy { it.id }

@@ -89,7 +89,7 @@ internal fun ProgrammeSearchLayer(
         }
     }
 
-    Column(Modifier.fillMaxSize().trapFocus().padding(horizontal = Spacing.SafeHorizontal, vertical = Spacing.S2), verticalArrangement = Arrangement.spacedBy(Spacing.S2)) {
+    Column(Modifier.fillMaxSize().trapFocus(memory).padding(horizontal = Spacing.SafeHorizontal, vertical = Spacing.S2), verticalArrangement = Arrangement.spacedBy(Spacing.S2)) {
         Text("Search programmes", style = Tokens.TitleLarge, color = Tokens.TextPrimary)
         OsTextField(
             id = GUIDE_SEARCH_INPUT_ID, memory = memory, value = state.searchQuery, onValueChange = { state.searchQuery = it },

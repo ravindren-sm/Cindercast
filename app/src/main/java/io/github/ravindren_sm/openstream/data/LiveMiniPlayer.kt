@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.media3.exoplayer.ExoPlayer
+import io.github.ravindren_sm.openstream.nav.NavStack
 import io.github.ravindren_sm.openstream.nav.Route
 import io.github.ravindren_sm.openstream.provider.LiveChannel
 
@@ -25,6 +26,15 @@ class ExoPlayerMiniHandle(val player: ExoPlayer) : MiniPlayerHandle {
     override fun pause() { player.playWhenReady = false }
     override fun setMuted(muted: Boolean) { player.volume = if (muted) 0f else 1f }
     override fun release() { player.release() }
+}
+
+/** The pages that show the mini-player. */
+val MINI_PLAYER_ROUTES = setOf(Route.LIVE_TV, Route.TV_GUIDE)
+
+/** Where minimizing the live player leads: back to the page it was opened from if that shows the mini-player, otherwise to Live TV. */
+fun NavStack.afterMinimize(): NavStack {
+    val back = goBack() ?: return NavStack.start(Route.LIVE_TV)
+    return if (back.current.route in MINI_PLAYER_ROUTES) back else back.enterTab(Route.LIVE_TV)
 }
 
 /** Ownership payload handed back when expanding from [CornerMiniPlayer] to [LivePlayerScreen]. */
@@ -143,9 +153,12 @@ class LiveMiniPlayerController {
         clearFieldsOnly()
     }
 
-    /** Releases immediately when navigating into another player screen ([Route.VOD_PLAYER], [Route.MULTI_VIEW]). */
+    /**
+     * Releases on every page that does not show the mini-player: it would go on playing with sound, unseen, with nothing to stop
+     * it, and would hold the portal's one stream. The full live player takes it over by itself (see [claimForFullScreen]).
+     */
     fun onRouteChanged(route: Route) {
-        if (route == Route.VOD_PLAYER || route == Route.MULTI_VIEW) {
+        if (route !in MINI_PLAYER_ROUTES && route != Route.LIVE_PLAYER) {
             stop()
         }
     }

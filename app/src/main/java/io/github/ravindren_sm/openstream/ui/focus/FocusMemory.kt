@@ -19,6 +19,9 @@ class FocusMemory(private val nanoTime: () -> Long = System::nanoTime) {
 
     private val requesters = HashMap<String, FocusRequester>()
 
+    /** For each open layer, what to return to when it closes, best first (see [trapFocus]). */
+    internal val layerOpeners = mutableListOf<List<String>>()
+
     /** The elements on screen now, for [neverSkipARow]. */
     internal val spots = LinkedHashSet<NextRowNode>()
 
@@ -85,9 +88,34 @@ fun androidx.compose.ui.Modifier.keepHorizontalFocus(memory: FocusMemory? = null
 /**
  * For a layer drawn over the screen (a dialog, a picker, the profiles screen): the D-pad cannot move focus out of it. The
  * screen underneath is still composed and focusable, so without this a press at the layer's edge could move focus to a
- * hidden element behind it, where the viewer can no longer see it.
+ * hidden element behind it, where the viewer can no longer see it. When the layer closes, focus returns to what opened it
+ * (see [ReturnToOpener]).
  */
-fun androidx.compose.ui.Modifier.trapFocus(): androidx.compose.ui.Modifier = this
+@androidx.compose.runtime.Composable
+fun androidx.compose.ui.Modifier.trapFocus(memory: FocusMemory): androidx.compose.ui.Modifier {
+    ReturnToOpener(memory)
+    return heldInside()
+}
+
+/**
+ * Remembers what was focused when a layer opened and focuses it again when the layer closes. Without it the system picks the
+ * first element of the page, a tab, and the viewer has to find the way back. Does nothing when the page has placed focus itself.
+ * A layer that takes over from another one (the PIN pad, then the profiles) inherits what opened the first.
+ */
+@androidx.compose.runtime.Composable
+private fun ReturnToOpener(memory: FocusMemory) {
+    val view = androidx.compose.ui.platform.LocalView.current
+    val openers = androidx.compose.runtime.remember { (listOfNotNull(memory.focusedId) + memory.layerOpeners.lastOrNull().orEmpty()).distinct() }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        memory.layerOpeners += openers
+        onDispose {
+            memory.layerOpeners.indexOfLast { it === openers }.let { if (it >= 0) memory.layerOpeners.removeAt(it) }
+            view.post { if (memory.focusedId.let { it == null || it.startsWith("nav-") }) memory.tryFocusFirst(*openers.toTypedArray()) }
+        }
+    }
+}
+
+private fun androidx.compose.ui.Modifier.heldInside(): androidx.compose.ui.Modifier = this
     .focusLayer()
     .then(androidx.compose.ui.Modifier.focusProperties {
         onExit = {
