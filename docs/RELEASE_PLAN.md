@@ -59,9 +59,13 @@ subscription, no provider is named. A rejection is possible, so the GitHub APK s
   copy of that whole folder (for example an encrypted USB stick) now.** Losing it means every install must be removed before an update.
   `scripts/build_release.sh` builds, tests, signs and verifies; a clone without the key builds an unsigned APK.
 - **Release build:** code and resource shrinking on, 32-bit ABI only, versionName 0.2.0 / versionCode 200 (minor x 100 + patch; rises each release). About 2.8 MB.
-- **First GitHub release: 0.2.0 (prepared 2026-12-21).** Built and signed on the owner's Mac with `scripts/build_release.sh`, so the
+- **First GitHub release: 0.2.0 (published 2026-12-21).** Built and signed on the owner's Mac with `scripts/build_release.sh`, so the
   signing key stays off GitHub; publish with `gh release create v0.2.0 <apk> <apk>.sha256`. The Release workflow skips itself while the
   repository has no signing secrets. IMDb's ratings file is not offered in release builds (`imdb_ratings_offered`).
+- **Moving a debug-signed install to the release key without losing data (2026-12-21):** sign one release build with both keys
+  (`apksigner rotate` for the lineage, then `sign` with `--next-signer`, `--lineage` and `--rotation-min-sdk-version 28`) and install it over
+  the debug copy; ordinary release builds then install over that. Rehearsed on the emulator with settings and a favorite kept.
+  Needs Android 9 or newer. The bridging build is never published.
 - **In-app update check: in 0.2.0** (start-up notice, Install update in Settings). A store build would have to drop
   `REQUEST_INSTALL_PACKAGES`. Earlier decision, now superseded: **In-app update check: not in 0.1.** It needs the "install unknown apps" permission, which store builds should not carry.
   GitHub Releases plus the Downloader app is the sideload path; stores update themselves. Revisit for a sideload-only flavour.
