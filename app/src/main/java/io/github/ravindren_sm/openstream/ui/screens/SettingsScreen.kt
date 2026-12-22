@@ -79,6 +79,8 @@ class SettingsModel(
     val imdbMessage: String?,
     val onDownloadImdb: () -> Unit,
     val onClearImdb: () -> Unit,
+    /** Whether this build offers IMDb's ratings file (release builds do not). */
+    val imdbOffered: Boolean = true,
     val updateStatus: io.github.ravindren_sm.openstream.data.UpdateStatus = io.github.ravindren_sm.openstream.data.UpdateStatus.Idle,
     val onCheckUpdates: () -> Unit = {},
     val hiddenCategories: List<io.github.ravindren_sm.openstream.profiles.db.HiddenCategoryEntity> = emptyList(),
@@ -166,21 +168,21 @@ fun SettingsScreen(model: SettingsModel, memory: FocusMemory, modifier: Modifier
             Row_("Continue watching and watched", "Kept on this device", "Clear", "Clear Continue watching and the watched list?", run = model.onClearHistory),
             Row_("Favorites", "Channels, movies and shows", "Clear", "Remove all favorites?", run = model.onClearFavorites),
         ),
-        "Metadata & Memory" to listOf(
+        "Metadata & Memory" to listOfNotNull(
             Row_("Tag service key (themoviedb.org)", if (model.tagStatus.hasKey) "Saved on this device" else "Not set", if (model.tagStatus.hasKey) "Replace…" else "Set key…", run = model.onSetTagKey),
             Row_("What is sent", "Title names and years, with your key. Nothing else.", "", run = {}),
             Row_("Checking titles", tagSummary(model.tagStatus), if (!model.tagStatus.hasKey) "" else if (model.tagStatus.running) "Pause" else "Start", enabled = model.tagStatus.hasKey, run = model.onToggleTagging),
             Row_("Tags on this device", "%,d checked · %,d matched · %,d with an age certification".format(model.tagStatus.counts.checked, model.tagStatus.counts.matched, model.tagStatus.counts.graded), "Remove key and tags", "Remove the key and every tag? Titles keep the portal's own labels.", enabled = model.tagStatus.hasKey || model.tagStatus.counts.checked > 0, run = model.onClearTags),
-            Row_("IMDb ratings file", when {
+            if (!model.imdbOffered) null else Row_("IMDb ratings file", when {
                 model.imdbBusy -> "Downloading…"
                 model.imdbMessage != null -> model.imdbMessage
                 model.imdbWithId == 0 -> "Needs the online tags first (no IMDb ids yet)"
                 model.imdbScored > 0 -> "%,d titles rated".format(model.imdbScored)
                 else -> "Not downloaded"
             }, if (model.imdbBusy) BUSY else if (model.imdbWithId == 0) "" else if (model.imdbScored > 0) "Update" else "Download", enabled = !model.imdbBusy && model.imdbWithId > 0, run = model.onDownloadImdb),
-            Row_("What is downloaded", "IMDb's free ratings file (about 8 MB) comes to this device. Nothing about you or your titles is sent.", "", run = {}),
-            Row_("Credit", io.github.ravindren_sm.openstream.data.imdb.ImdbRatings.CREDIT, "", run = {}),
-            Row_("Ratings on this device", "%,d of %,d titles with an IMDb id".format(model.imdbScored, model.imdbWithId), "Remove", "Remove the IMDb ratings from this device?", enabled = model.imdbScored > 0, run = model.onClearImdb),
+            if (!model.imdbOffered) null else Row_("What is downloaded", "IMDb's free ratings file (about 8 MB) comes to this device. Nothing about you or your titles is sent.", "", run = {}),
+            if (!model.imdbOffered) null else Row_("Credit", io.github.ravindren_sm.openstream.data.imdb.ImdbRatings.CREDIT, "", run = {}),
+            if (!model.imdbOffered) null else Row_("Ratings on this device", "%,d of %,d titles with an IMDb id".format(model.imdbScored, model.imdbWithId), "Remove", "Remove the IMDb ratings from this device?", enabled = model.imdbScored > 0, run = model.onClearImdb),
             Row_("Poster cache", "${model.posterCacheMb} MB in use", "Clear", enabled = model.posterCacheMb > 0, run = model.onClearPosterCache),
         ),
         "Backup & Restore" to listOf(

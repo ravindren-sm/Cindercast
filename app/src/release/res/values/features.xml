@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- IMDb's free ratings file is for personal use. Public builds do not offer it until IMDb licenses it (docs/ONLINE_TAGS.md). -->
+<resources>
+    <bool name="imdb_ratings_offered">false</bool>
+</resources>

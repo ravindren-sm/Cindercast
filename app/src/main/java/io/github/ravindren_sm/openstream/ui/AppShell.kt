@@ -2178,6 +2178,7 @@ private fun AppShellSettingsRoute(
             onSetTagKey = onSetTagKey,
             onToggleTagging = onToggleTagging,
             onClearTags = onClearTags,
+            imdbOffered = androidx.compose.ui.res.booleanResource(io.github.ravindren_sm.openstream.R.bool.imdb_ratings_offered),
             imdbWithId = imdbCounts.first,
             imdbScored = imdbCounts.second,
             imdbBusy = imdbBusy,

@@ -12,7 +12,7 @@
   <a href="https://github.com/ravindren-sm/Cindercast/actions/workflows/ci.yml">
     <img src="https://github.com/ravindren-sm/Cindercast/actions/workflows/ci.yml/badge.svg" alt="CI" />
   </a>
-  <img src="https://img.shields.io/badge/version-0.1.3-orange" alt="Version 0.1.3" />
+  <img src="https://img.shields.io/badge/version-0.2.0-orange" alt="Version 0.2.0" />
   <img src="https://img.shields.io/badge/platform-Fire%20TV%20%7C%20Android%20TV-blue" alt="Platform: Fire TV | Android TV" />
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/license-MIT-green" alt="License: MIT" />
@@ -45,7 +45,7 @@
 - **Movies & Shows**: On-demand catalogs with poster grids, episode pickers, and detail views.
 - **Search & Filters**: Unified search across Live TV, Movies, and Shows with source grouping, EPG matching, and category/quality filters.
 - **Profiles & PIN Lock**: Multi-profile support with optional PIN protection for adult or restricted categories.
-- **Auto-Update Notifications**: Checks GitHub Releases for new versions and surfaces update status in Settings.
+- **Auto-Update Notifications**: Checks GitHub Releases for new versions and shows a notice; Settings downloads the update and opens the installer.
 - **10-Foot TV UX**: Designed from the ground up for Fire TV / Android TV D-pad navigation with clear focus rings and smooth transitions.
 
 ---

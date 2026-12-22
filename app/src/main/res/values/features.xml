@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Features that differ between the owner's own (debug) build and public release builds. -->
+<resources>
+    <bool name="imdb_ratings_offered">true</bool>
+</resources>

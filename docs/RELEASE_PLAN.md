@@ -58,8 +58,12 @@ subscription, no provider is named. A rejection is possible, so the GitHub APK s
   (outside the repo and Google Drive; `release.properties` holds the passwords, chmod 600). **Owner action: make an offline
   copy of that whole folder (for example an encrypted USB stick) now.** Losing it means every install must be removed before an update.
   `scripts/build_release.sh` builds, tests, signs and verifies; a clone without the key builds an unsigned APK.
-- **Release build:** code and resource shrinking on, 32-bit ABI only, versionName 0.1.3 / versionCode 4 (versionCode rises each release; 0.1.0 was code 1). About 2.8 MB.
-- **In-app update check: not in 0.1.** It needs the "install unknown apps" permission, which store builds should not carry.
+- **Release build:** code and resource shrinking on, 32-bit ABI only, versionName 0.2.0 / versionCode 200 (minor x 100 + patch; rises each release). About 2.8 MB.
+- **First GitHub release: 0.2.0 (prepared 2026-12-21).** Built and signed on the owner's Mac with `scripts/build_release.sh`, so the
+  signing key stays off GitHub; publish with `gh release create v0.2.0 <apk> <apk>.sha256`. The Release workflow skips itself while the
+  repository has no signing secrets. IMDb's ratings file is not offered in release builds (`imdb_ratings_offered`).
+- **In-app update check: in 0.2.0** (start-up notice, Install update in Settings). A store build would have to drop
+  `REQUEST_INSTALL_PACKAGES`. Earlier decision, now superseded: **In-app update check: not in 0.1.** It needs the "install unknown apps" permission, which store builds should not carry.
   GitHub Releases plus the Downloader app is the sideload path; stores update themselves. Revisit for a sideload-only flavour.
 - **Order of stores:** Amazon Appstore first (it is the Fire TV store), Google Play later if wanted. Publisher: an individual account.
 - **Plain HTTP and Amazon review:** if the store objects to cleartext, answer that the address is user-supplied; the GitHub APK is the fallback.

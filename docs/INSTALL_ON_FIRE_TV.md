@@ -4,15 +4,12 @@ Cindercast is a Stalker / Ministra (MAG) client for the Fire TV. It does **not**
 you need your own subscription and the two things your provider gives you: a **portal address** and the **MAC address**
 registered for your device. Use it only with a service you are entitled to.
 
-**What the file is:** `Cindercast-0.1.3.apk`, version 0.1.3 (build 4), about 2.8 MB, signed with the project's release key.
+**What the file is:** `Cindercast-0.2.0.apk`, version 0.2.0 (build 200), about 2.8 MB, signed with the project's release key.
 
-SHA-256 (check that your copy is the same file):
+Download it from [GitHub Releases](https://github.com/ravindren-sm/Cindercast/releases). To check your copy, compare its SHA-256
+with the `.sha256` file beside it on that page.
 
-```text
-63e71b1a1565b455de7b614d2f3ff735f91c1fae1fe85a8d70293bb16bd41f04
-```
-
-On a Mac or Linux: `shasum -a 256 Cindercast-0.1.3.apk`. On Windows (PowerShell): `Get-FileHash Cindercast-0.1.3.apk`.
+On a Mac or Linux: `shasum -a 256 Cindercast-0.2.0.apk`. On Windows (PowerShell): `Get-FileHash Cindercast-0.2.0.apk`.
 
 ## What you need
 
@@ -25,7 +22,7 @@ On a Mac or Linux: `shasum -a 256 Cindercast-0.1.3.apk`. On Windows (PowerShell)
 ## Option A: with the Downloader app (no computer needed)
 
 1. Install **Downloader** (orange icon) from the Amazon Appstore on the Fire TV, open it, and allow it to access files if asked.
-2. In Downloader's address box, type the link you were sent for `Cindercast-0.1.3.apk` and choose Go. (A link from Dropbox
+2. In Downloader's address box, type the link you were sent for `Cindercast-0.2.0.apk` and choose Go. (A link from Dropbox
    must end in `?dl=1`; a Google Drive link must be a direct-download link. If the link does not download, ask whoever sent
    it for another.)
 3. When the download finishes, choose **Install**, then **Done** (not Open yet), then **Delete** to remove the file.
@@ -39,7 +36,7 @@ On a Mac or Linux: `shasum -a 256 Cindercast-0.1.3.apk`. On Windows (PowerShell)
 
    ```bash
    adb connect <FIRETV_IP>:5555
-   adb install Cindercast-0.1.3.apk
+   adb install Cindercast-0.2.0.apk
    ```
 
 3. Accept the **Allow USB debugging?** prompt on the TV (tick "Always allow"). Run the install again if it asked first.
@@ -84,7 +81,9 @@ by hand, once:
 
 ## Updating and removing
 
-- **Update:** install a newer `Cindercast-x.y.z.apk` the same way; it installs over the old one and keeps your settings,
+- **Update from the app:** when a newer version is out, a line at the bottom of the screen says so. Settings > About > Install
+  update downloads it and opens the installer (Fire OS asks once to allow installs from Cindercast).
+- **Update by hand:** install a newer `Cindercast-x.y.z.apk` the same way; it installs over the old one and keeps your settings,
   profiles and favourites, as long as it comes from the same signer.
 - **If you built the app yourself** it is signed with your own debug key, so it cannot be installed over this release (or the
   other way round). Remove one first (**Settings > Applications > Manage installed applications > Cindercast > Uninstall**);
@@ -95,7 +94,7 @@ by hand, once:
 
 - The app's window is hidden from screenshots and screen recording by design.
 - Plain-HTTP portals are common. The app allows them and warns on the setup screen; HTTPS certificates are always checked.
-- Nothing is sent anywhere except to your portal and, only if you add a key in Settings, title names to themoviedb.org.
+- Nothing is sent anywhere except to your portal and, only if you add a key in Settings, title names to themoviedb.org. The app also asks GitHub for the latest version number.
   See [PRIVACY.md](PRIVACY.md).
 - Found a bug? Open an issue at <https://github.com/ravindren-sm/Cindercast/issues> and say what you pressed. Never include
   your portal address, MAC address or any logs that show them.
