@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -61,7 +62,10 @@ fun ChoicePicker(
         onClose()
     }
     var shown by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { shown = true; withFrameNanos { }; memory.tryFocus(choiceId(0)) }
+    // One choice: open on the current one, so a long list does not have to be walked from the top each time. Several: open on Done.
+    val startAt = remember { if (multi) 0 else rows.indexOfFirst { it.id.isNotEmpty() && it.id in selected }.coerceAtLeast(0) }
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = (startAt - 3).coerceAtLeast(0))
+    LaunchedEffect(Unit) { shown = true; withFrameNanos { }; memory.tryFocus(choiceId(startAt)) }
     BackHandler { close() }
     Box(Modifier.fillMaxSize().trapFocus().background(Tokens.BgCanvas.copy(alpha = 0.9f)), contentAlignment = Alignment.Center) {
         AnimatedVisibility(
@@ -76,7 +80,7 @@ fun ChoicePicker(
         ) {
             Text(title, style = Tokens.TitleMedium, color = Tokens.TextPrimary)
             note?.let { Text(it, style = Tokens.Body, color = Tokens.TextSecondary) }
-            LazyColumn(Modifier.heightIn(max = 560.dp), verticalArrangement = Arrangement.spacedBy(Spacing.S1)) {
+            LazyColumn(Modifier.heightIn(max = 560.dp), state = listState, verticalArrangement = Arrangement.spacedBy(Spacing.S1)) {
                 itemsIndexed(rows, key = { i, c -> "$i-${c.id}" }) { i, c ->
                     val isDone = i == 0
                     val isClear = c.id == clearId

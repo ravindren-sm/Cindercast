@@ -92,6 +92,9 @@ class SettingsModel(
     val updateInstallMessage: String? = null,
 )
 
+/** The action shown while a row is at work. Never empty: a row without an action is plain text, and the focus on it would be lost. */
+private const val BUSY = "Please wait…"
+
 private class Row_(val title: String, val value: String, val action: String, val confirm: String? = null, val enabled: Boolean = true, val run: () -> Unit)
 
 /**
@@ -174,7 +177,7 @@ fun SettingsScreen(model: SettingsModel, memory: FocusMemory, modifier: Modifier
                 model.imdbWithId == 0 -> "Needs the online tags first (no IMDb ids yet)"
                 model.imdbScored > 0 -> "%,d titles rated".format(model.imdbScored)
                 else -> "Not downloaded"
-            }, if (model.imdbBusy || model.imdbWithId == 0) "" else if (model.imdbScored > 0) "Update" else "Download", enabled = !model.imdbBusy && model.imdbWithId > 0, run = model.onDownloadImdb),
+            }, if (model.imdbBusy) BUSY else if (model.imdbWithId == 0) "" else if (model.imdbScored > 0) "Update" else "Download", enabled = !model.imdbBusy && model.imdbWithId > 0, run = model.onDownloadImdb),
             Row_("What is downloaded", "IMDb's free ratings file (about 8 MB) comes to this device. Nothing about you or your titles is sent.", "", run = {}),
             Row_("Credit", io.github.ravindren_sm.openstream.data.imdb.ImdbRatings.CREDIT, "", run = {}),
             Row_("Ratings on this device", "%,d of %,d titles with an IMDb id".format(model.imdbScored, model.imdbWithId), "Remove", "Remove the IMDb ratings from this device?", enabled = model.imdbScored > 0, run = model.onClearImdb),
@@ -193,7 +196,7 @@ fun SettingsScreen(model: SettingsModel, memory: FocusMemory, modifier: Modifier
                 is io.github.ravindren_sm.openstream.data.UpdateStatus.UpToDate -> "Up to date (${u.version})"
                 is io.github.ravindren_sm.openstream.data.UpdateStatus.Available -> "Update available: ${u.version} (on GitHub Releases)"
                 is io.github.ravindren_sm.openstream.data.UpdateStatus.Failed -> u.message
-            }, if (model.updateStatus is io.github.ravindren_sm.openstream.data.UpdateStatus.Checking) "" else "Check now",
+            }, if (model.updateStatus is io.github.ravindren_sm.openstream.data.UpdateStatus.Checking) BUSY else "Check now",
                 enabled = model.updateStatus !is io.github.ravindren_sm.openstream.data.UpdateStatus.Checking, run = model.onCheckUpdates))
             val avail = model.updateStatus as? io.github.ravindren_sm.openstream.data.UpdateStatus.Available
             if (avail?.apkUrl != null && model.onInstallUpdate != null) {

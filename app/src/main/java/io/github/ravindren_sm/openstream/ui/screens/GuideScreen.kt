@@ -107,6 +107,8 @@ fun GuideScreen(
     onOpenCatchUp: (LiveChannel, EpgProgramme) -> Unit = { _, _ -> },
     reminderIds: Set<String> = emptySet(),
     onToggleReminder: (LiveChannel, EpgProgramme) -> Unit = { _, _ -> },
+    /** Shown in the group list instead of the usual line, for example when some groups are left out. */
+    groupNote: String? = null,
     hiddenCategoryIds: Set<String> = emptySet(),
     miniPlayerActive: Boolean = false,
     onFocusMiniPlayer: (() -> Unit)? = null,
@@ -182,7 +184,7 @@ fun GuideScreen(
             }
             ChoicePicker(
                 "Group", options, setOf(state.groupId.orEmpty()), multi = false,
-                note = "The guide is asked for one channel at a time as rows appear.", memory = memory, returnFocusId = GUIDE_GROUP_ID,
+                note = groupNote ?: "The guide is asked for one channel at a time as rows appear.", memory = memory, returnFocusId = GUIDE_GROUP_ID,
                 onToggle = { id -> onChooseGroup(id, options.firstOrNull { it.id == id }?.label ?: id) }, onClose = { picking = false },
             )
         }

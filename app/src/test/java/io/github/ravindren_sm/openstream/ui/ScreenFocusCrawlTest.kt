@@ -17,6 +17,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
@@ -29,6 +30,7 @@ import androidx.test.core.app.ApplicationProvider
 import io.github.ravindren_sm.openstream.data.PortalSession
 import io.github.ravindren_sm.openstream.data.SessionStatus
 import io.github.ravindren_sm.openstream.data.SettingsStore
+import io.github.ravindren_sm.openstream.data.UpdateChecker
 import io.github.ravindren_sm.openstream.nav.Route
 import io.github.ravindren_sm.openstream.nav.tabFocusId
 import io.github.ravindren_sm.openstream.profiles.Kinds
@@ -45,6 +47,10 @@ import io.github.ravindren_sm.openstream.provider.StalkerIdentity
 import io.github.ravindren_sm.openstream.ui.screens.SEARCH_INPUT_ID
 import io.github.ravindren_sm.openstream.ui.theme.OpenStreamTheme
 import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -58,6 +64,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import javax.crypto.KeyGenerator
 
 /**
@@ -141,13 +149,14 @@ class ScreenFocusCrawlTest {
 
     @After fun tearDown() { session.shutdown(); server.shutdown(); db.close() }
 
-    private fun open(route: Route, waitFor: String? = null, watched: Int = 0) {
+    private fun open(route: Route, waitFor: String? = null, watched: Int = 0, defaults: String? = null, updates: UpdateChecker? = null) {
         val repo = ProfileRepository(db)
         runBlocking {
             val p = repo.create("Tester", 0, isKids = false)
             repo.setFavorite(p.id, Kinds.CHANNEL, "7", "Channel 7", null, true)
             repo.setFavorite(p.id, Kinds.MOVIE, "10-1", "Movie 1", null, true)
             repo.recordSearch(p.id, "movie")
+            defaults?.let { context.getSharedPreferences("search", Context.MODE_PRIVATE).edit().putString("default_filters", it).putBoolean("p${p.id}.apply_defaults", true).commit() }
             repo.recordProgress(p.id, "10-2", Kinds.MOVIE, "10-2", "Movie 2", null, null, 600_000, 6_000_000, playCmd = "/m")
             repeat(watched) { repo.recordProgress(p.id, "11-$it", Kinds.MOVIE, "11-$it", "Watched $it", null, null, 5_990_000, 6_000_000, playCmd = "/m") }
             db.catalogIndex().putTitles(List(9) { CatalogTitleEntity("MOVIE", "10-$it", "Movie $it", "movie $it", "2020", null, "/m$it", "PG", "10", 7.0, null, "Comedy", it) })
@@ -162,7 +171,7 @@ class ScreenFocusCrawlTest {
         while (session.status !is SessionStatus.Ready && System.nanoTime() < deadline) Thread.sleep(10)
         rule.setContent {
             back = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
-            OpenStreamTheme { AppShell(store = store, session = session, onExit = {}, db = db, tagKeyBox = box, initialRouteOverride = Route.HOME, skipInitialUpdateCheck = true) }
+            OpenStreamTheme { AppShell(store = store, session = session, onExit = {}, db = db, tagKeyBox = box, initialRouteOverride = Route.HOME, skipInitialUpdateCheck = true, updateChecker = updates) }
         }
         await(tabFocusId(route))
         rule.onNodeWithTag(tabFocusId(route)).performClick()
@@ -242,6 +251,23 @@ class ScreenFocusCrawlTest {
     }
 
     @Test fun movies() { open(Route.MOVIES, "title-0"); assertClean() }
+    /** Saved defaults narrow the category list: the screen has to say so, and one press has to bring everything back. */
+    @Test fun moviesNarrowedBySavedDefaultsSaySoAndCanShowEverything() {
+        open(Route.MOVIES, "defaults-notice", defaults = "lang=English;rating=9.0")
+        rule.waitUntil(10_000) { rule.onAllNodesWithText("saved filters", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals("only the English category", 0, rule.onAllNodesWithText("HINDI MOVIES").fetchSemanticsNodes().size)
+        rule.onNodeWithTag("vodcat-0").requestFocus()
+        rule.onRoot().performKeyInput { pressKey(Key.DirectionUp) }; settle()
+        assertEquals("defaults-notice", focused())
+        select("defaults-notice")
+        await("title-0")
+        assertEquals(1, rule.onAllNodesWithText("HINDI MOVIES").fetchSemanticsNodes().size)
+        assertEquals("focus stays on the switch", "defaults-notice", focused())
+        assertClean()
+        select("defaults-notice")
+        assertEquals("back to the saved filters", 0, rule.onAllNodesWithText("HINDI MOVIES").fetchSemanticsNodes().size)
+    }
+    @Test fun liveTvWithSavedDefaults() { open(Route.LIVE_TV, "channel-0", defaults = "lang=English"); await("defaults-notice"); assertClean() }
     @Test fun shows() { open(Route.SHOWS, "title-0"); assertClean() }
     @Test fun movieDetail() { open(Route.MOVIES, "title-0"); select("title-1"); await("detail-play"); assertClean() }
     @Test fun showDetail() { open(Route.SHOWS, "title-0"); select("title-1"); await("episode-0"); assertClean() }
@@ -304,6 +330,23 @@ class ScreenFocusCrawlTest {
         assertClean()
     }
 
+    /** The row stays under the highlight while it works; it once turned into plain text and the highlight fell to the tab bar. */
+    @Test fun checkingForAnUpdateKeepsTheHighlight() {
+        val answer = CountDownLatch(1)
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            answer.await(10, TimeUnit.SECONDS)
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(404).message("Not Found").body("".toResponseBody(null)).build()
+        }.build()
+        open(Route.SETTINGS, "setting-rail-0", updates = UpdateChecker(context.getSharedPreferences("updates", Context.MODE_PRIVATE), "0.1.3", httpClient = http))
+        select("setting-rail-8")
+        rule.onNodeWithTag("setting-0").requestFocus()
+        rule.onRoot().performKeyInput { pressKey(Key.DirectionCenter) }; settle()
+        rule.onNodeWithText("Checking GitHub…").assertExists()
+        assertEquals("setting-0", focused())
+        answer.countDown()
+        rule.waitUntil(10_000) { rule.onAllNodesWithText("No release has been published", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals("setting-0", focused())
+    }
     @Test fun everySettingsPage() {
         open(Route.SETTINGS, "setting-rail-0")
         val pages = nodes().map { it.tag }.filter { it.startsWith("setting-rail-") }

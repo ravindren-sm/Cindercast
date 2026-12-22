@@ -127,7 +127,8 @@ class AppShellIntegrationTest {
 
     @After
     fun tearDown() {
-        db.close()
+        // The in-memory database is left to the garbage collector: the rule stops the app only after this method, so closing it
+        // here could break a read the app was still finishing.
         clearAppPrefs()
     }
 

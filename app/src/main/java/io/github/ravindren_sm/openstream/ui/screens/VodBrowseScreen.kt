@@ -58,6 +58,8 @@ import io.github.ravindren_sm.openstream.provider.PortalText
 import io.github.ravindren_sm.openstream.provider.ShownRating
 import io.github.ravindren_sm.openstream.data.RatingLabels
 import io.github.ravindren_sm.openstream.provider.VodItem
+import io.github.ravindren_sm.openstream.ui.components.DefaultsNotice
+import io.github.ravindren_sm.openstream.ui.components.DefaultsNoticeState
 import io.github.ravindren_sm.openstream.ui.components.FocusVariant
 import io.github.ravindren_sm.openstream.ui.components.HEART
 import io.github.ravindren_sm.openstream.ui.components.OsFocusable
@@ -118,6 +120,15 @@ class VodBrowseState(private val catalog: VodCatalog, val kind: VodKind) {
         private set
     var language: String? by mutableStateOf(null)
         private set
+    /** Titles are being left out as the portal's pages arrive, so the portal's total is not what the viewer can see. */
+    val filteringPages: Boolean get() = !usingIndex && (minRating != null || scope?.active == true)
+    /** What to say when a category comes out empty: which choice emptied it and how to undo it. */
+    val emptyMessage: String
+        get() = when {
+            viewFilter || minRating != null -> "Nothing in this category matches the buttons above. Set them to any, or choose another category on the left."
+            scope?.active == true -> "Nothing in this category matches your saved filters (${scope?.summary()}). Choose Show everything, above the categories."
+            else -> "No titles in this category."
+        }
     private val viewFilter: Boolean get() = genre != null || yearFrom != null || language != null
     var viewStore: BrowseViewStore? = null
     private fun remember() { categories.getOrNull(selected)?.let { viewStore?.put(kind, it.id, BrowseViewStore.View(sort, genre, yearFrom, language)) } }
@@ -252,6 +263,8 @@ fun VodBrowseScreen(
     onTogglePin: (VodCategory) -> Unit = {},
     hiddenCategoryIds: Set<String> = emptySet(),
     onHideCategory: (VodCategory) -> Unit = {},
+    /** Set when the saved search defaults narrow this screen (or were set aside for now). */
+    defaultsNotice: DefaultsNoticeState? = null,
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
@@ -279,6 +292,7 @@ fun VodBrowseScreen(
             horizontalArrangement = Arrangement.spacedBy(Spacing.S4),
         ) {
             Column(Modifier.width(440.dp).fillMaxHeight()) {
+                defaultsNotice?.let { DefaultsNotice(it, memory) }
                 when (val cs = state.categoriesState) {
                     is CategoriesState.Loaded -> {
                         if (shownCategories.isEmpty()) {
@@ -409,7 +423,8 @@ private fun TitleGrid(state: VodBrowseState, portalUrl: String, memory: FocusMem
     val pending = remember { GridMove() }
 
     LaunchedEffect(paged) {
-        if (paged.items.isEmpty() && !paged.exhausted) withContext(Dispatchers.IO) { paged.loadNext() }
+        // A strict filter can leave several pages in a row empty: read on until one screen is filled or the category ends.
+        while (paged.items.size < PREFETCH_TITLES && !paged.exhausted && paged.error == null) withContext(Dispatchers.IO) { paged.loadNext() }
         snapshotFlow { (gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1) to paged.items.size }
             .collect { (lastVisible, loaded) ->
                 if (loaded > 0 && lastVisible >= loaded - PREFETCH_TITLES && !paged.exhausted && paged.error == null) {
@@ -419,7 +434,7 @@ private fun TitleGrid(state: VodBrowseState, portalUrl: String, memory: FocusMem
     }
 
     Row(Modifier.padding(bottom = Spacing.S1), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.S2)) {
-        Text(if (state.isKidsList) "%,d%s titles".format(paged.items.size, if (paged.exhausted) "" else "+") else (paged.total?.let { "%,d titles".format(it) } ?: " "), style = Tokens.Body, color = Tokens.TextSecondary)
+        Text(if (state.isKidsList) "%,d%s titles".format(paged.items.size, if (paged.exhausted) "" else "+") else (paged.total?.let { if (state.filteringPages) "%,d of %,d titles".format(paged.items.size, it) else "%,d titles".format(it) } ?: " "), style = Tokens.Body, color = Tokens.TextSecondary)
         OsFocusable(id = BROWSE_SORT_ID, memory = memory, variant = FocusVariant.BUTTON, onSelect = { onOpenPicker(1) }) { _ ->
             Text("Sort: ${state.sort.label}", style = Tokens.Body, color = if (state.sort != BrowseSort.NEWEST) Tokens.AccentPrimary else Tokens.TextPrimary, maxLines = 1,
                 modifier = Modifier.padding(horizontal = Spacing.S2, vertical = Spacing.S1))
@@ -457,7 +472,7 @@ private fun TitleGrid(state: VodBrowseState, portalUrl: String, memory: FocusMem
                     }
                 }
             }
-            paged.items.isEmpty() && paged.error == null -> Message("No titles in this category.")
+            paged.items.isEmpty() && paged.error == null -> Message(state.emptyMessage)
             paged.items.isEmpty() -> RetryText(paged.error!!, memory) { scope.launch { withContext(Dispatchers.IO) { paged.loadNext() } } }
             else -> LazyVerticalGrid(
                 columns = GridCells.Fixed(COLUMNS), state = gridState,

@@ -119,6 +119,8 @@ class UpdateChecker(
                 if (requireHttps && !allHopsAreHttps(resp)) {
                     return UpdateStatus.Failed("Update server did not use HTTPS.")
                 }
+                // GitHub answers 404 when a repository has no published release.
+                if (resp.code == 404) return UpdateStatus.Failed("No release has been published on GitHub yet.")
                 if (!resp.isSuccessful) return UpdateStatus.Failed("Could not check GitHub (HTTP ${resp.code}).")
                 val body = resp.body?.string().orEmpty()
                 val obj = json.parseToJsonElement(body) as? JsonObject

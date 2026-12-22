@@ -55,6 +55,8 @@ import io.github.ravindren_sm.openstream.ui.components.ChannelLogo
 import io.github.ravindren_sm.openstream.ui.components.ChannelPreview
 import io.github.ravindren_sm.openstream.ui.components.Choice
 import io.github.ravindren_sm.openstream.ui.components.ChoicePicker
+import io.github.ravindren_sm.openstream.ui.components.DefaultsNotice
+import io.github.ravindren_sm.openstream.ui.components.DefaultsNoticeState
 import io.github.ravindren_sm.openstream.ui.components.FocusVariant
 import io.github.ravindren_sm.openstream.ui.components.HEART
 import io.github.ravindren_sm.openstream.ui.components.NowNextBlock
@@ -271,6 +273,8 @@ fun LiveTvScreen(
     onDeleteCustomGroup: (CustomChannelGroupEntity) -> Unit = {},
     miniPlayerActive: Boolean = false,
     onFocusMiniPlayer: (() -> Unit)? = null,
+    /** Set when the saved search defaults narrow this screen (or were set aside for now). */
+    defaultsNotice: DefaultsNoticeState? = null,
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
@@ -322,6 +326,7 @@ fun LiveTvScreen(
         ) {
             // ---- genre + custom group rail ----
             Column(Modifier.width(RAIL_WIDTH).fillMaxHeight()) {
+                defaultsNotice?.let { DefaultsNotice(it, memory) }
                 when (val gs = state.genresState) {
                     is GenresState.Loaded -> LazyColumn(
                         state = state.genreListState,

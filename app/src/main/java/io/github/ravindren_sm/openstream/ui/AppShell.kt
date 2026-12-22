@@ -47,6 +47,7 @@ import io.github.ravindren_sm.openstream.data.HomeRowPlan
 import io.github.ravindren_sm.openstream.data.PinKinds
 import io.github.ravindren_sm.openstream.data.PinnedRow
 import io.github.ravindren_sm.openstream.ui.screens.homePinFocusId
+import io.github.ravindren_sm.openstream.ui.components.DefaultsNoticeState
 import io.github.ravindren_sm.openstream.ui.components.PosterLoader
 import io.github.ravindren_sm.openstream.ui.screens.SettingsModel
 import io.github.ravindren_sm.openstream.ui.screens.SettingsScreen
@@ -744,7 +745,11 @@ fun AppShell(
     LaunchedEffect(effectivePolicy, moviesState, showsState) { moviesState.applyProfilePolicy(effectivePolicy); showsState.applyProfilePolicy(effectivePolicy) }
     LaunchedEffect(vodCategoryRule, moviesState, showsState) { moviesState.applyCategoryRule(vodCategoryRule); showsState.applyCategoryRule(vodCategoryRule) }
     // The saved search defaults, when this profile asked for them everywhere.
-    val defaultScope = if (applyDefaultsEverywhere) searchState.defaultFilters?.takeIf { it.isActive }?.let(::DefaultScope) else null
+    // Set aside for now with the notice on the browse screens; the saved setting stays as it is.
+    var defaultsSetAside by remember(profileId) { mutableStateOf(false) }
+    val savedScope = if (applyDefaultsEverywhere) searchState.defaultFilters?.takeIf { it.isActive }?.let(::DefaultScope) else null
+    val defaultScope = savedScope?.takeUnless { defaultsSetAside }
+    val defaultsNotice = savedScope?.let { DefaultsNoticeState(it.summary(), defaultsSetAside) { defaultsSetAside = !defaultsSetAside } }
     // The live groups the viewer may see (the set the TV Guide offers): the Sports rail and the NFL search use these.
     val visibleGenres = liveState.allGenres.filter { g -> liveState.genres.any { it.id == g.id } && g.id !in hiddenLiveIds && (defaultScope?.groupAllowed(g) ?: true) }
 
@@ -756,44 +761,11 @@ fun AppShell(
     val appOnScreen = lifecycleState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
     val playing = stack.current.route == Route.LIVE_PLAYER || stack.current.route == Route.VOD_PLAYER || stack.current.route == Route.MULTI_VIEW
     val nflGenres by androidx.compose.runtime.rememberUpdatedState(visibleGenres)
-    LaunchedEffect(connected, playing, appOnScreen, isKids, portalEpoch) {
-        if (!connected || playing || !appOnScreen || isKids) return@LaunchedEffect
-        delay(20_000)   // let start-up and whatever the viewer opens first go ahead
-        if (!liveState.genresLoaded) withContext(Dispatchers.IO) { liveState.loadGenres() }
-        while (true) {
-            // The groups reach this state on the redraw after they load; check again shortly instead of waiting a full minute
-            // (a run once lost its pass that way: the viewer started a game inside that minute).
-            if (nflGenres.isEmpty()) { delay(2_000); continue }
-            val games = sportsState.games
-            // A pass the background job finished while the app was away.
-            runCatching { if (gamesFile.exists()) GamesSearch.decode(gamesFile.readText()).let { (list, at) -> games.restoreIfNewer(list, at) } }
-            if ((games.running || games.due()) && nflGenres.isNotEmpty()) withContext(Dispatchers.IO) { games.refresh(nflGenres) }
-            delay(60_000)
-        }
-    }
+    GamesSearchEffect(connected && !playing && appOnScreen && !isKids, portalEpoch, liveState, sportsState, gamesFile) { nflGenres }
     // 15-second sports reminder ticker.
-    LaunchedEffect(profileId, reminders, isKids) {
-        if (profileId <= 0L || isKids) {
-            dueReminder = null
-            return@LaunchedEffect
-        }
-        while (true) {
-            dueReminder = SportsReminderLogic.dueReminders(reminders, nowSecProvider()).firstOrNull()
-            delay(15_000L)
-        }
-    }
+    ReminderTicker(profileId, reminders, isKids, nowSecProvider) { dueReminder = it }
     // Mini-player lifecycle, route, and portal-epoch release rules.
-    LaunchedEffect(stack.current.route) { miniPlayer.onRouteChanged(stack.current.route) }
-    LaunchedEffect(portalEpoch) { miniPlayer.onPortalEpochChanged(portalEpoch) }
-    DisposableEffect(lifecycleOwner, miniPlayer) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) {
-                miniPlayer.onLifecycleStop()
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
+    MiniPlayerRules(miniPlayer, stack.current.route, portalEpoch)
     LaunchedEffect(defaultScope?.summary(), moviesState, showsState, liveState, profile?.showAdultCategories) {
         moviesState.applyScope(defaultScope); showsState.applyScope(defaultScope)
         liveState.applyGroupFilter { g -> (profile?.showAdultCategories == true || !CategoryRules.isAdult(io.github.ravindren_sm.openstream.provider.PortalText.decodeEntities(g.title))) && (defaultScope?.groupAllowed(g) ?: true) }
@@ -1047,7 +1019,7 @@ fun AppShell(
                         openLivePlayer(mapOf("item" to "$i", "src" to "fav", "from" to "home"))
                     },
                 )
-            } else if (stack.current.route == Route.MOVIES || stack.current.route == Route.SHOWS) {
+            } else if (stack.current.route == Route.MOVIES || stack.current.route == Route.SHOWS) { ScreenPart {
                 val browse = if (stack.current.route == Route.SHOWS) showsState else moviesState
                 val kindKey = if (browse.kind == VodKind.SHOWS) PinKinds.SHOWS else PinKinds.MOVIES
                 VodBrowseScreen(
@@ -1055,6 +1027,7 @@ fun AppShell(
                     isPinned = { c -> pins.any { it.kind == kindKey && it.categoryId == c.id } },
                     onTogglePin = { c -> togglePin(kindKey, c.id, c.title) },
                     hiddenCategoryIds = if (browse.kind == VodKind.SHOWS) hiddenShowIds else hiddenMovieIds,
+                    defaultsNotice = defaultsNotice,
                     onHideCategory = { c ->
                         if (profileId > 0L) {
                             shellScope.launch {
@@ -1083,7 +1056,7 @@ fun AppShell(
                         } else open(entry)
                     },
                 )
-            } else if (stack.current.route == Route.MOVIE_DETAIL) {
+            } } else if (stack.current.route == Route.MOVIE_DETAIL) {
                 val browse = if (stack.current.params["kind"] == VodKind.SHOWS.name) showsState else moviesState
                 val index = stack.current.params["item"]?.toIntOrNull() ?: -1
                 val movie = if (stack.current.params["src"] == "fav") favItem else browse.titles.items.getOrNull(index)
@@ -1097,7 +1070,7 @@ fun AppShell(
                     // Down from the tab bar comes back to Play, not to whichever button sits under the tab.
                     modifier = Modifier.enterAt(memory, setOf(FocusDirection.Down)) { DETAIL_PLAY_ID },
                 )
-            } else if (stack.current.route == Route.SHOW_DETAIL) {
+            } else if (stack.current.route == Route.SHOW_DETAIL) { ScreenPart {
                 val detail = showDetail
                 if (detail == null) {
                     UnavailableScreen()
@@ -1145,7 +1118,7 @@ fun AppShell(
                         modifier = Modifier.enterAt(memory, setOf(FocusDirection.Down)) { SHOW_PLAY_ID },
                     )
                 }
-            } else if (stack.current.route == Route.FAVORITES) {
+            } } else if (stack.current.route == Route.FAVORITES) { ScreenPart {
                 FavoritesScreen(
                     favorites = favorites, portalUrl = portalUrl, memory = memory,
                     healthRegistry = healthRegistry,
@@ -1173,7 +1146,7 @@ fun AppShell(
                     onRemove = { f -> favorites.toggle(f.kind, f.refId, f.name, f.posterUri, f) },
                     onRemoveChannelGroup = { feeds -> favorites.removeChannelGroup(feeds) },
                 )
-            } else if (stack.current.route == Route.SETTINGS) {
+            } } else if (stack.current.route == Route.SETTINGS) {
                 AppShellSettingsRoute(
                     memory = memory,
                     sessionStatus = session.status,
@@ -1308,6 +1281,7 @@ fun AppShell(
                 )
             } else if (stack.current.route == Route.TV_GUIDE) {
                 GuideScreen(
+                    groupNote = defaultScope?.let { "Groups in other languages are left out by your saved filters. Live TV has a Show everything button." },
                     state = guideState, favoriteCount = favorites.channels().size, genres = liveState.allGenres.filter { g -> liveState.genres.any { it.id == g.id } && (defaultScope?.groupAllowed(g) ?: true) }, loader = guideLoader,
                     connected = connected, memory = memory,
                     favoriteChannels = { favorites.channels().map(FavoriteItems::toChannel) },
@@ -1394,6 +1368,7 @@ fun AppShell(
                 )
             } else if (stack.current.route == Route.LIVE_TV) {
                 AppShellLiveTvRoute(
+                    defaultsNotice = defaultsNotice,
                     liveState = liveState,
                     connected = connected,
                     memory = memory,
@@ -1822,8 +1797,10 @@ private fun AppShellLiveTvRoute(
     onReloadPins: suspend () -> Unit,
     miniPlayerActive: Boolean,
     onFocusMiniPlayer: () -> Unit,
+    defaultsNotice: DefaultsNoticeState?,
 ) {
     LiveTvScreen(
+        defaultsNotice = defaultsNotice,
         state = liveState,
         connected = connected,
         memory = memory,
@@ -2222,3 +2199,60 @@ private fun SearchSuggestionsEffect(
 }
 
 /** How often the background games search reads the guides again. */
+
+/** Reads the sports guides in the background while [active] (see the comment at its call). [genres] is asked again on every round. */
+@Composable
+private fun GamesSearchEffect(
+    active: Boolean, portalEpoch: Int, liveState: LiveBrowseState, sportsState: SportsState, gamesFile: java.io.File,
+    genres: () -> List<io.github.ravindren_sm.openstream.provider.LiveGenre>,
+) {
+    LaunchedEffect(active, portalEpoch) {
+        if (!active) return@LaunchedEffect
+        delay(20_000)   // let start-up and whatever the viewer opens first go ahead
+        if (!liveState.genresLoaded) withContext(Dispatchers.IO) { liveState.loadGenres() }
+        while (true) {
+            // The groups reach this state on the redraw after they load; check again shortly instead of waiting a full minute
+            // (a run once lost its pass that way: the viewer started a game inside that minute).
+            if (genres().isEmpty()) { delay(2_000); continue }
+            val games = sportsState.games
+            // A pass the background job finished while the app was away.
+            runCatching { if (gamesFile.exists()) GamesSearch.decode(gamesFile.readText()).let { (list, at) -> games.restoreIfNewer(list, at) } }
+            if ((games.running || games.due()) && genres().isNotEmpty()) withContext(Dispatchers.IO) { games.refresh(genres()) }
+            delay(60_000)
+        }
+    }
+}
+
+@Composable
+private fun ReminderTicker(profileId: Long, reminders: List<SportsReminderEntity>, isKids: Boolean, nowSecProvider: () -> Long, onDue: (SportsReminderEntity?) -> Unit) {
+    LaunchedEffect(profileId, reminders, isKids) {
+        if (profileId <= 0L || isKids) {
+            onDue(null)
+            return@LaunchedEffect
+        }
+        while (true) {
+            onDue(SportsReminderLogic.dueReminders(reminders, nowSecProvider()).firstOrNull())
+            delay(15_000L)
+        }
+    }
+}
+
+@Composable
+private fun MiniPlayerRules(miniPlayer: LiveMiniPlayerController, route: Route, portalEpoch: Int) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(route) { miniPlayer.onRouteChanged(route) }
+    LaunchedEffect(portalEpoch) { miniPlayer.onPortalEpochChanged(portalEpoch) }
+    DisposableEffect(lifecycleOwner, miniPlayer) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                miniPlayer.onLifecycleStop()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+}
+
+/** One screen's block of [AppShell], compiled as its own method: the shell as a whole is over the size the JVM allows for one. */
+@Composable
+private fun ScreenPart(content: @Composable () -> Unit) = content()
