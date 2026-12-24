@@ -342,7 +342,7 @@ fun LiveTvScreen(
                             .enterAt(memory) { enterRailFocusId },
                     ) {
                         if (customGroups.isNotEmpty()) {
-                            itemsIndexed(customGroups, key = { _, cg -> "cg:${cg.id}" }) { _, cg ->
+                            itemsIndexed(customGroups, key = { _, cg -> "cg:${cg.id}" }, contentType = { _, _ -> "custom-group" }) { _, cg ->
                                 val id = customGenreFocusId(cg.id)
                                 val selected = state.selectedCustomGroupId == cg.id
                                 val pinned = cg.id in pinnedCustomGroupIds
@@ -363,7 +363,7 @@ fun LiveTvScreen(
                                 }
                             }
                         }
-                        itemsIndexed(visibleGenres, key = { _, g -> g.id }) { index, genre ->
+                        itemsIndexed(visibleGenres, key = { _, g -> g.id }, contentType = { _, _ -> "genre" }) { index, genre ->
                             val id = genreFocusId(index)
                             val isSelected = state.selectedCustomGroupId == null && genre.id == selectedGenreId
                             OsFocusable(
@@ -645,7 +645,7 @@ private fun CustomGroupChannelList(
             Message("No channels in ${group.name}. Press Menu on any channel to add it here.")
         } else {
             LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(Spacing.S1)) {
-                itemsIndexed(groups, key = { _, g -> g.key }) { index, cg ->
+                itemsIndexed(groups, key = { _, g -> g.key }, contentType = { _, _ -> "channel" }) { index, cg ->
                     ChannelRow(
                         index = index,
                         group = cg,
@@ -761,7 +761,7 @@ private fun ChannelList(
             Message("No channels in this group.")
         } else {
             LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(Spacing.S1)) {
-                itemsIndexed(groups, key = { _, g -> g.key }) { index, group ->
+                itemsIndexed(groups, key = { _, g -> g.key }, contentType = { _, _ -> "channel" }) { index, group ->
                     ChannelRow(
                         index = index,
                         group = group,

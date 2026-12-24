@@ -175,7 +175,7 @@ internal fun GuideTimeGrid(
                 }
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
-                        itemsIndexed(channels, key = { _, c -> c.id }) { i, channel ->
+                        itemsIndexed(channels, key = { _, c -> c.id }, contentType = { _, _ -> "guide-row" }) { i, channel ->
                             GuideRow(
                                 index = i, channel = channel, loader = loader, registry = registry, memory = memory, nowSec = nowSec,
                                 baseSec = baseSec, windowStart = windowStart, gridW = gridW, unitsPerSec = unitsPerSec,

@@ -152,7 +152,7 @@ fun HomeScreen(
             if (favoriteChannels.isNotEmpty()) {
                 Text("Favorite channels", style = Tokens.TitleMedium, color = Tokens.TextPrimary)
                 LazyRow(modifier = Modifier.keepHorizontalFocus(memory, homeFavChannelFocusId(0)), horizontalArrangement = Arrangement.spacedBy(Spacing.S3), contentPadding = Spacing.CardRow) {
-                    itemsIndexed(favoriteChannels, key = { _, f -> f.refId }) { i, f ->
+                    itemsIndexed(favoriteChannels, key = { _, f -> f.refId }, contentType = { _, _ -> "fav-ch" }) { i, f ->
                         // Menu removes the channel from favorites, as on the Favorites tab; focus moves to its neighbour.
                         ChannelCard(homeFavChannelFocusId(i), f.number.orEmpty(), f.name, memory, { onOpenFavoriteChannel(i) },
                             Modifier.onMenuKey {
@@ -170,7 +170,7 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(Spacing.S3),
                         contentPadding = Spacing.CardRow,
                     ) {
-                        itemsIndexed(cgRow.channels, key = { _, c -> "${cgRow.group.id}:${c.id}" }) { i, c ->
+                        itemsIndexed(cgRow.channels, key = { _, c -> "${cgRow.group.id}:${c.id}" }, contentType = { _, _ -> "cg-ch" }) { i, c ->
                             ChannelCard(
                                 homeCustomGroupFocusId(r, i),
                                 c.number,
@@ -187,10 +187,10 @@ fun HomeScreen(
                 Text(if (live) "Live · ${PortalText.decodeEntities(row.pin.title)}" else "New in ${PortalText.decodeEntities(row.pin.title)}", style = Tokens.TitleMedium, color = Tokens.TextPrimary)
                 when {
                     row.channels != null -> LazyRow(modifier = Modifier.keepHorizontalFocus(memory, homePinFocusId(r, 0)), horizontalArrangement = Arrangement.spacedBy(Spacing.S3), contentPadding = Spacing.CardRow) {
-                        itemsIndexed(row.channels, key = { _, c -> c.id }) { i, c -> ChannelCard(homePinFocusId(r, i), c.number, c.name, memory, { onOpenPinnedChannel(r, row.channels, i) }) }
+                        itemsIndexed(row.channels, key = { _, c -> c.id }, contentType = { _, _ -> "pin-ch" }) { i, c -> ChannelCard(homePinFocusId(r, i), c.number, c.name, memory, { onOpenPinnedChannel(r, row.channels, i) }) }
                     }
                     row.titles != null -> LazyRow(modifier = Modifier.keepHorizontalFocus(memory, homePinFocusId(r, 0)), horizontalArrangement = Arrangement.spacedBy(Spacing.S3), contentPadding = Spacing.CardRow) {
-                        itemsIndexed(row.titles, key = { _, v -> v.id }) { i, v ->
+                        itemsIndexed(row.titles, key = { _, v -> v.id }, contentType = { _, _ -> "pin-vod" }) { i, v ->
                             OsFocusable(id = homePinFocusId(r, i), memory = memory, variant = FocusVariant.CARD, modifier = Modifier.width(170.dp), onSelect = { onOpenPinnedTitle(v) }) { _ ->
                                 Column(Modifier.background(Tokens.Surface1)) {
                                     Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f)) { Poster(PosterUrl.resolve(v.posterUri, portalUrl), Modifier.fillMaxSize(), targetWidthPx = 300) }
@@ -206,7 +206,7 @@ fun HomeScreen(
             if (savedSearches.isNotEmpty()) {
                 Text("Saved searches", style = Tokens.TitleMedium, color = Tokens.TextPrimary)
                 LazyRow(modifier = Modifier.keepHorizontalFocus(memory, homeSavedFocusId(0)), horizontalArrangement = Arrangement.spacedBy(Spacing.S3), contentPadding = Spacing.CardRow) {
-                    itemsIndexed(savedSearches, key = { _, s -> s.id }) { i, s ->
+                    itemsIndexed(savedSearches, key = { _, s -> s.id }, contentType = { _, _ -> "saved" }) { i, s ->
                         OsFocusable(id = homeSavedFocusId(i), memory = memory, variant = FocusVariant.CARD, modifier = Modifier.width(300.dp), onSelect = { onOpenSaved(s) }) { _ ->
                             Column(Modifier.fillMaxWidth().background(Tokens.Surface1).padding(Spacing.S2), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(s.name, style = Tokens.BodyLarge, color = Tokens.TextPrimary, maxLines = 2)
@@ -246,7 +246,7 @@ private fun TileRow(
     onSelect: (ContinueTile) -> Unit, onMenu: (ContinueTile, String) -> Unit,
 ) {
     LazyRow(modifier = Modifier.keepHorizontalFocus(memory, idOf(0)), horizontalArrangement = Arrangement.spacedBy(Spacing.S3), contentPadding = Spacing.CardRow) {
-        itemsIndexed(tiles, key = { _, t -> t.resumeKey }) { i, tile ->
+        itemsIndexed(tiles, key = { _, t -> t.resumeKey }, contentType = { _, _ -> "continue" }) { i, tile ->
             val id = idOf(i)
             OsFocusable(
                 id = id, memory = memory, variant = FocusVariant.CARD, onSelect = { onSelect(tile) },

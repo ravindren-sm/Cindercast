@@ -17,7 +17,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -37,6 +37,12 @@ import io.github.ravindren_sm.openstream.ui.theme.Tokens
 
 /** Visual treatment when focused (variants from the prototype's TvFocusable). */
 enum class FocusVariant { CARD, ROW, BUTTON, TAB }
+
+private val FocusEaseOut = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)
+private val FocusScaleSpec = tween<Float>(120, easing = FocusEaseOut)
+private val TabShape: Shape = RoundedCornerShape(Radii.Sm)
+private val DefaultShape: Shape = RoundedCornerShape(Radii.Md)
+private val FocusRingStroke = BorderStroke(FocusStyle.RingWidth, Tokens.FocusRing)
 
 /**
  * The one focusable building block. Gives every element the same focus behavior:
@@ -66,17 +72,21 @@ fun OsFocusable(
     val inLazyList = LocalPinnableContainer.current != null   // set by lazy lists around each of their items
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
-    val easeOut = remember { CubicBezierEasing(0.23f, 1f, 0.32f, 1f) }
+    val usesScaleAnimation = variant == FocusVariant.CARD || pressed
     val targetScale = when {
         pressed -> 0.97f
         focused && variant == FocusVariant.CARD -> FocusStyle.CardScale
         else -> 1f
     }
-    val scale by animateFloatAsState(targetScale, animationSpec = tween(120, easing = easeOut), label = "focusScale")
-    val shape: Shape = RoundedCornerShape(if (variant == FocusVariant.TAB) Radii.Sm else Radii.Md)
+    // Read animated scale inside graphicsLayer (draw phase) so focus transitions cause zero recompositions of content.
+    val scaleState = if (usesScaleAnimation) {
+        animateFloatAsState(targetScale, animationSpec = FocusScaleSpec, label = "focusScale")
+    } else null
+    val shape = if (variant == FocusVariant.TAB) TabShape else DefaultShape
     val background = when {
-        !focused -> if (variant == FocusVariant.ROW || variant == FocusVariant.CARD) Tokens.Surface1 else Color.Transparent
-        else -> Tokens.Surface3
+        focused -> Tokens.Surface3
+        variant == FocusVariant.ROW || variant == FocusVariant.CARD -> Tokens.Surface1
+        else -> Color.Transparent
     }
 
     Box(
@@ -85,14 +95,24 @@ fun OsFocusable(
             .neverSkipARow(id, memory, inLazyList)
             .focusRequester(requester)
             .onFocusChanged { state ->
-                focused = state.isFocused
-                onFocusChange(state.isFocused)
+                if (focused != state.isFocused) {
+                    focused = state.isFocused
+                    onFocusChange(state.isFocused)
+                }
                 if (state.isFocused) memory.focusedId = id
             }
             .zIndex(if (focused) 1f else 0f)   // drawn above its neighbours while scaled up, so they do not cover its edges
-            .scale(scale)
+            .then(
+                if (scaleState != null) {
+                    Modifier.graphicsLayer {
+                        val s = scaleState.value
+                        scaleX = s
+                        scaleY = s
+                    }
+                } else Modifier,
+            )
             .background(background, shape)
-            .border(if (focused) BorderStroke(FocusStyle.RingWidth, Tokens.FocusRing) else BorderStroke(0.dp, Color.Transparent), shape)
+            .then(if (focused) Modifier.border(FocusRingStroke, shape) else Modifier)
             .clickable(interactionSource = interactionSource, indication = null, role = if (variant == FocusVariant.TAB) Role.Tab else Role.Button, onClick = onSelect),
     ) { content(focused) }
 }

@@ -310,7 +310,7 @@ fun VodBrowseScreen(
                                     }
                                     .enterAt(memory) { categoryFocusId(selectedVisibleIdx) },
                             ) {
-                                itemsIndexed(shownCategories, key = { _, c -> c.id }) { index, category ->
+                                itemsIndexed(shownCategories, key = { _, c -> c.id }, contentType = { _, _ -> "vod-cat" }) { index, category ->
                                     val id = categoryFocusId(index)
                                     val isSelected = category.id == selectedCategoryId
                                     OsFocusable(
@@ -481,7 +481,7 @@ private fun TitleGrid(state: VodBrowseState, portalUrl: String, memory: FocusMem
                 contentPadding = Spacing.CardRow,
                 horizontalArrangement = Arrangement.spacedBy(Spacing.S2), verticalArrangement = Arrangement.spacedBy(Spacing.S2),
             ) {
-                itemsIndexed(paged.items, key = { _, t -> t.id }) { index, item ->
+                itemsIndexed(paged.items, key = { _, t -> t.id }, contentType = { _, _ -> "vod-poster" }) { index, item ->
                     TitleCard(index, item, portalUrl, memory, onOpen, isFavorite(item), onVertical = { from, down -> moveInGrid(from, down, paged.items.lastIndex, gridState, memory, scope, pending) })
                 }
                 if (paged.error != null) {

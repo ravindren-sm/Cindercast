@@ -21,6 +21,10 @@ kotlin {
     }
 }
 
+composeCompiler {
+    stabilityConfigurationFiles.add(layout.projectDirectory.file("compose_compiler_config.conf"))
+}
+
 android {
     namespace = "io.github.ravindren_sm.openstream"
     // The installed platform is android-37.0 (minor 0). Ask AGP for that exact release.
