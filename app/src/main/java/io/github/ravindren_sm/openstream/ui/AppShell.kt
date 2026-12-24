@@ -993,7 +993,7 @@ fun AppShell(
                 tabs = KidsRoutes.tabs(isKids),
             )
             androidx.compose.foundation.layout.Box(Modifier.weight(1f).fillMaxSize()) {
-            if (stack.current.route == Route.HOME) {
+            if (stack.current.route == Route.HOME) { ScreenPart {
                 HomeScreen(
                     continueTiles = continueTiles, recentTiles = recentTiles, portalUrl = portalUrl, memory = memory,
                     pinnedRows = pinnedRows,
@@ -1055,7 +1055,7 @@ fun AppShell(
                         openLivePlayer(mapOf("item" to "$i", "src" to "fav", "from" to "home"))
                     },
                 )
-            } else if (stack.current.route == Route.MOVIES || stack.current.route == Route.SHOWS) { ScreenPart {
+            } } else if (stack.current.route == Route.MOVIES || stack.current.route == Route.SHOWS) { ScreenPart {
                 val browse = if (stack.current.route == Route.SHOWS) showsState else moviesState
                 val kindKey = if (browse.kind == VodKind.SHOWS) PinKinds.SHOWS else PinKinds.MOVIES
                 VodBrowseScreen(
@@ -1092,7 +1092,7 @@ fun AppShell(
                         } else open(entry)
                     },
                 )
-            } } else if (stack.current.route == Route.MOVIE_DETAIL) {
+            } } else if (stack.current.route == Route.MOVIE_DETAIL) { ScreenPart {
                 val browse = if (stack.current.params["kind"] == VodKind.SHOWS.name) showsState else moviesState
                 val index = stack.current.params["item"]?.toIntOrNull() ?: -1
                 val movie = if (stack.current.params["src"] == "fav") favItem else browse.titles.items.getOrNull(index)
@@ -1106,7 +1106,7 @@ fun AppShell(
                     // Down from the tab bar comes back to Play, not to whichever button sits under the tab.
                     modifier = Modifier.enterAt(memory, setOf(FocusDirection.Down)) { DETAIL_PLAY_ID },
                 )
-            } else if (stack.current.route == Route.SHOW_DETAIL) { ScreenPart {
+            } } else if (stack.current.route == Route.SHOW_DETAIL) { ScreenPart {
                 val detail = showDetail
                 if (detail == null) {
                     UnavailableScreen()
@@ -1183,7 +1183,7 @@ fun AppShell(
                     onRemove = { f -> favorites.toggle(f.kind, f.refId, f.name, f.posterUri, f) },
                     onRemoveChannelGroup = { feeds -> favorites.removeChannelGroup(feeds) },
                 )
-            } } else if (stack.current.route == Route.SETTINGS) {
+            } } else if (stack.current.route == Route.SETTINGS) { ScreenPart {
                 AppShellSettingsRoute(
                     memory = memory,
                     sessionStatus = session.status,
@@ -1283,7 +1283,7 @@ fun AppShell(
                     updateDownloadProgress = updateDownloadProgress,
                     updateInstallMessage = updateInstallMessage,
                 )
-            } else if (stack.current.route == Route.SPORTS) {
+            } } else if (stack.current.route == Route.SPORTS) { ScreenPart {
                 // The groups the viewer may see (the same set the TV Guide offers), and the movie and show categories.
                 LaunchedEffect(connected) {
                     if (!connected) return@LaunchedEffect
@@ -1316,7 +1316,7 @@ fun AppShell(
                         }
                     },
                 )
-            } else if (stack.current.route == Route.TV_GUIDE) {
+            } } else if (stack.current.route == Route.TV_GUIDE) { ScreenPart {
                 GuideScreen(
                     groupNote = defaultScope?.let { "Groups in other languages are left out by your saved filters. Live TV has a Show everything button." },
                     state = guideState, favoriteCount = favorites.channels().size, genres = liveState.allGenres.filter { g -> liveState.genres.any { it.id == g.id } && (defaultScope?.groupAllowed(g) ?: true) }, loader = guideLoader,
@@ -1347,7 +1347,7 @@ fun AppShell(
                     miniPlayerActive = miniPlayer.isActive,
                     onFocusMiniPlayer = { memory.tryFocus(MINI_PLAYER_EXPAND_ID) },
                 )
-            } else if (stack.current.route == Route.SEARCH) {
+            } } else if (stack.current.route == Route.SEARCH) { ScreenPart {
                 SearchScreen(
                     state = searchState, portalUrl = portalUrl, memory = memory, connected = connected,
                     isFavoriteVod = favorites::isVod, isFavoriteChannel = favorites::isChannel,
@@ -1393,7 +1393,7 @@ fun AppShell(
                     },
                     onPauseIndex = { indexer.pause(); tileScopeForSearch.launch(Dispatchers.IO) { delay(300); indexer.refreshStatus() } },
                 )
-            } else if (stack.current.route == Route.SAVED) {
+            } } else if (stack.current.route == Route.SAVED) { ScreenPart {
                 io.github.ravindren_sm.openstream.ui.screens.SavedSearchesScreen(
                     searches = savedList, selectedId = savedSelectedId, results = savedResults, loading = savedLoading,
                     indexReady = indexer.status.titles > 0, portalUrl = portalUrl, memory = memory, isFavorite = favorites::isVod,
@@ -1403,7 +1403,7 @@ fun AppShell(
                     onDelete = { s -> savedList = savedStore.delete(profileId, s.id); if (savedSelectedId == s.id) savedSelectedId = null },
                     newId = savedStore::newId,
                 )
-            } else if (stack.current.route == Route.LIVE_TV) {
+            } } else if (stack.current.route == Route.LIVE_TV) { ScreenPart {
                 AppShellLiveTvRoute(
                     defaultsNotice = defaultsNotice,
                     liveState = liveState,
@@ -1440,7 +1440,7 @@ fun AppShell(
                     miniPlayerActive = miniPlayer.isActive,
                     onFocusMiniPlayer = { memory.tryFocus(MINI_PLAYER_EXPAND_ID) },
                 )
-            } else {
+            } } else {
                 UnavailableScreen(message = "This screen is not available.")
             }
 
@@ -1479,19 +1479,21 @@ fun AppShell(
             }
             // Connection state sits in its own strip below the screen content so it never overlaps the bottom row (e.g. Live TV groups).
             if (stack.current.route !in setOf(Route.SETUP, Route.LIVE_PLAYER, Route.VOD_PLAYER, Route.MULTI_VIEW)) {
-                androidx.compose.foundation.layout.Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween,
-                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                ) {
-                    SessionStatusLine(session.status)
-                    (updateStatus as? UpdateStatus.Available)?.let { avail ->
-                        androidx.tv.material3.Text(
-                            "Update available: ${avail.version} on GitHub Releases",
-                            style = Tokens.Body,
-                            color = Tokens.AccentPrimary,
-                            modifier = Modifier.padding(end = Spacing.SafeHorizontal),
-                        )
+                ScreenPart {
+                    androidx.compose.foundation.layout.Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween,
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                    ) {
+                        SessionStatusLine(session.status)
+                        (updateStatus as? UpdateStatus.Available)?.let { avail ->
+                            androidx.tv.material3.Text(
+                                "Update available: ${avail.version} on GitHub Releases",
+                                style = Tokens.Body,
+                                color = Tokens.AccentPrimary,
+                                modifier = Modifier.padding(end = Spacing.SafeHorizontal),
+                            )
+                        }
                     }
                 }
             }

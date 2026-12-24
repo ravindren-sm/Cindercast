@@ -282,7 +282,7 @@ class VodItem(
                 val id = (o["id"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
                 VodItem(
                     id = id,
-                    name = (o["name"] as? JsonPrimitive)?.contentOrNull ?: "?",
+                    name = PortalText.decodeEntities((o["name"] as? JsonPrimitive)?.contentOrNull ?: "?"),
                     isSeries = flag(o, "is_series"),
                     isSeason = flag(o, "is_season"),
                     isEpisode = flag(o, "is_episode"),
@@ -295,13 +295,13 @@ class VodItem(
                         ((f as? JsonObject)?.get("cmd") as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
                     }.orEmpty(),
                     year = text(o, "year"),
-                    description = text(o, "description"),
-                    actors = text(o, "actors"),
-                    director = text(o, "director"),
-                    genres = text(o, "genres_str"),
+                    description = text(o, "description")?.let(PortalText::decodeEntities),
+                    actors = text(o, "actors")?.let(PortalText::decodeEntities),
+                    director = text(o, "director")?.let(PortalText::decodeEntities),
+                    genres = text(o, "genres_str")?.let(PortalText::decodeEntities),
                     imdbRating = PortalText.rating(text(o, "rating_imdb")),
                     kinopoiskRating = PortalText.rating(text(o, "rating_kinopoisk")),
-                    age = text(o, "rating_mpaa") ?: text(o, "age"),
+                    age = (text(o, "rating_mpaa") ?: text(o, "age"))?.let(PortalText::decodeEntities),
                     posterUri = text(o, "screenshot_uri") ?: text(o, "pic"),
                     categoryId = text(o, "category_id"),
                 )

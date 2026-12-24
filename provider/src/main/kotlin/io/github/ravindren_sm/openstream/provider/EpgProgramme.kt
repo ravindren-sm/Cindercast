@@ -36,9 +36,9 @@ object EpgParser {
             val stop = o.sec("stop_timestamp", "time_to") ?: o.str("duration")?.toLongOrNull()?.let { start + it } ?: return@mapNotNull null
             if (stop <= start) return@mapNotNull null
             EpgProgramme(
-                name = name,
-                description = o.str("descr"),
-                category = o.str("category"),
+                name = PortalText.decodeEntities(name),
+                description = o.str("descr")?.let(PortalText::decodeEntities),
+                category = o.str("category")?.let(PortalText::decodeEntities),
                 startSec = start,
                 stopSec = stop,
                 id = o.str("id") ?: o.str("real_id"),

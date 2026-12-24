@@ -56,7 +56,7 @@ object LiveCatalogParser {
         (js as? JsonArray)?.mapNotNull { e ->
             val o = e as? JsonObject ?: return@mapNotNull null
             val id = o.str("id")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            LiveGenre(id, o.str("title")?.trim()?.takeIf { it.isNotEmpty() } ?: "?")
+            LiveGenre(id, PortalText.decodeEntities(o.str("title")?.trim()?.takeIf { it.isNotEmpty() } ?: "?"))
         }.orEmpty()
 
     /** One channel from a list entry; null without an id. */
@@ -66,7 +66,7 @@ object LiveCatalogParser {
         return LiveChannel(
             id = id,
             number = c.str("number")?.trim().orEmpty(),
-            name = c.str("name")?.trim()?.takeIf { it.isNotEmpty() } ?: "?",
+            name = PortalText.decodeEntities(c.str("name")?.trim()?.takeIf { it.isNotEmpty() } ?: "?"),
             cmd = c.str("cmd")?.takeIf { it.isNotBlank() },
             logo = c.str("logo")?.trim()?.takeIf { it.isNotEmpty() },
             tvArchive = c.flag("tv_archive"),

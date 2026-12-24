@@ -213,7 +213,7 @@ class VodCatalogTest {
         paged.loadNext(); assertEquals(14, paged.items.size); assertEquals(16, paged.total)
         paged.loadNext(); assertEquals(16, paged.items.size); assertTrue(paged.exhausted)
         assertTrue(childRequests.all { "movie_id=show1" in it && "season_id=s2" in it && "episode_id=0" in it })
-        assertEquals("S0 E1 | Episode 1".replace("|", "&#124;"), paged.items[0].name)   // decoding is the UI's job
+        assertEquals("S0 E1 | Episode 1", paged.items[0].name)   // decoded once at ingestion in VodItem.listFrom
     }
 
     @Test fun `an episode lists its files, and a file plays through create_link`() {
