@@ -70,6 +70,7 @@ import io.github.ravindren_sm.openstream.data.SearchCatalog
 import io.github.ravindren_sm.openstream.data.SearchFilters
 import io.github.ravindren_sm.openstream.data.SearchSources
 import io.github.ravindren_sm.openstream.data.TitleIndexer
+import io.github.ravindren_sm.openstream.data.toVodItem
 import io.github.ravindren_sm.openstream.data.KidsRules
 import io.github.ravindren_sm.openstream.data.KidsTags
 import io.github.ravindren_sm.openstream.data.tmdb.TagStorage
@@ -618,11 +619,46 @@ fun AppShell(
                 (groupedGames + guideHits).distinctBy { SearchRanking.normalize(it.title) }.take(12)
             }
             val personal = if (orderByStats) personalization else null
+            val localLookup: ((String, SearchFilters, io.github.ravindren_sm.openstream.data.CategoryPlan, ContentPolicy) -> List<VodItem>?)? =
+                if (searchState.index.titles > 0) {
+                    { lq, lf, lplan, lpol ->
+                        val fts = io.github.ravindren_sm.openstream.data.SearchSources.ftsPrefixQuery(SearchRanking.normalize(lq))
+                        if (fts == null) null
+                        else {
+                            val allowed = lpol.allowedCategoryIds?.minus(lpol.hiddenCategoryIds)
+                            val catIds = when {
+                                lplan.ids != null && allowed != null -> (lplan.allIds intersect allowed)
+                                lplan.ids != null -> lplan.allIds
+                                else -> allowed
+                            }
+                            if (catIds != null && catIds.isEmpty()) emptyList()
+                            else {
+                                val kind = when (lf.scope) {
+                                    io.github.ravindren_sm.openstream.data.SearchScope.MOVIES -> "MOVIES"
+                                    io.github.ravindren_sm.openstream.data.SearchScope.SHOWS -> "SHOWS"
+                                    else -> null
+                                }
+                                kotlinx.coroutines.runBlocking {
+                                    effectiveDb.catalogIndex().searchFtsFiltered(
+                                        ftsQuery = fts,
+                                        filterCats = if (catIds != null) 1 else 0,
+                                        categoryIds = catIds?.toList().orEmpty().ifEmpty { listOf("") },
+                                        kind = kind,
+                                        minYear = lf.yearFrom,
+                                        minRating = lf.minRating,
+                                        includeUnrated = if (lf.includeUnrated) 1 else 0,
+                                        limit = 120,
+                                    )
+                                }.map { it.toVodItem() }
+                            }
+                        }
+                    }
+                } else null
             val intent = io.github.ravindren_sm.openstream.data.SearchIntent.parse(q)
             val described = intent?.takeIf { it.describes }?.let { smartSearch.described(it, searchState.categories, effectivePolicy, searchState.filters.isActive) }
             if (described != null) CatalogResult.Ok(described)
             else {
-                val plain = searchCatalog.search(q, searchState.filters, searchState.categories, effectivePolicy, personal, tagEnricher::enrich, programs)
+                val plain = searchCatalog.search(q, searchState.filters, searchState.categories, effectivePolicy, personal, tagEnricher::enrich, programs, localVodLookup = localLookup)
                 val found = (plain as? CatalogResult.Ok)?.value
                 // "frozen in hindi": nothing has that name, so look for the name alone, in that language.
                 val hinted = if (intent != null && !intent.describes && found != null && found.movies.isEmpty() && found.shows.isEmpty()) {
@@ -632,7 +668,7 @@ fun AppShell(
                         io.github.ravindren_sm.openstream.data.SavedKind.BOTH -> io.github.ravindren_sm.openstream.data.SearchScope.ALL
                     }
                     val f = io.github.ravindren_sm.openstream.data.SearchFilters(languages = intent.languages, scope = scope)
-                    (searchCatalog.search(intent.rest, f, searchState.categories, effectivePolicy, personal, tagEnricher::enrich, programs) as? CatalogResult.Ok)?.value
+                    (searchCatalog.search(intent.rest, f, searchState.categories, effectivePolicy, personal, tagEnricher::enrich, programs, localVodLookup = localLookup) as? CatalogResult.Ok)?.value
                         ?.takeIf { it.movies.isNotEmpty() || it.shows.isNotEmpty() }
                         ?.let { r -> r.withNote("Showing “${intent.rest}”" + if (r.relaxed || intent.languages.isEmpty()) "." else " in ${intent.languages.joinToString(" and ")}.") }
                 } else null
@@ -721,11 +757,15 @@ fun AppShell(
     // Type-ahead suggestions from text already on the device; the channel list is read ahead once Search is first opened.
     val onSearchRoute = stack.current.route == Route.SEARCH
     var channelsWarm by remember(portalEpoch) { mutableStateOf(false) }
-    LaunchedEffect(onSearchRoute, connected, searchCatalog) {
-        // Read ahead soon after start: it takes several seconds, and the first search would have to wait behind it.
+    LaunchedEffect(onSearchRoute, connected, searchCatalog, vodCatalog) {
+        // Pre-warm categories and channels shortly after start while idle so the first Search is instant.
         if (isKids || channelsWarm || !connected) return@LaunchedEffect
-        if (!onSearchRoute) { delay(12_000); if (stack.current.route in setOf(Route.LIVE_PLAYER, Route.VOD_PLAYER, Route.MULTI_VIEW)) return@LaunchedEffect }
-        run { withContext(Dispatchers.IO) { searchCatalog.warmChannels() }; channelsWarm = true }
+        if (!onSearchRoute) { delay(5_000); if (stack.current.route in setOf(Route.LIVE_PLAYER, Route.VOD_PLAYER, Route.MULTI_VIEW)) return@LaunchedEffect }
+        withContext(Dispatchers.IO) {
+            vodCatalog.allCategories()
+            searchCatalog.warmChannels()
+        }
+        channelsWarm = true
     }
     val searchSources = remember(portalEpoch, repo, effectiveDb) { SearchSources(repo, favorites, effectiveDb.catalogIndex()) { searchCatalog.cachedChannels() } }
     // The title index: opt-in, gentle, runs only while connected and not playing.

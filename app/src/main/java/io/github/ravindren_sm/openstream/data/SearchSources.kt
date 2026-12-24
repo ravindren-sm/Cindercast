@@ -93,11 +93,25 @@ class SearchSources(
     private suspend fun titlesFor(q: String, policy: ContentPolicy, languages: Set<String> = emptySet()): List<CatalogTitleEntity> {
         val allowed = policy.allowedCategoryIds
         if (allowed != null && allowed.isEmpty()) return emptyList()
-        val esc = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         val kids = policy.kids
         val hasFilter = allowed != null || policy.hiddenCategoryIds.isNotEmpty() || kids != null || languages.isNotEmpty()
-        val fetchLimit = if (hasFilter) FILTERED_INDEX_SCAN_LIMIT else MAX_TITLE_ROWS
-        val rows: List<CatalogTitleEntity> = index.match("$esc%", "% $esc%", fetchLimit)
+        val fts = ftsPrefixQuery(q)
+        val rows: List<CatalogTitleEntity> = if (fts != null) {
+            index.searchFtsFiltered(
+                ftsQuery = fts,
+                filterCats = if (allowed != null) 1 else 0,
+                categoryIds = allowed?.toList().orEmpty().ifEmpty { listOf("") },
+                kind = null,
+                minYear = null,
+                minRating = null,
+                includeUnrated = 1,
+                limit = if (hasFilter) FTS_FILTERED_LIMIT else MAX_TITLE_ROWS,
+            )
+        } else {
+            val esc = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            val fetchLimit = if (hasFilter) FILTERED_INDEX_SCAN_LIMIT else MAX_TITLE_ROWS
+            index.match("$esc%", "% $esc%", fetchLimit)
+        }
         // Whole-name starts first, so the 60-row cut does not hide them behind word matches.
         return rows.filter { row ->
             policy.passesCategory(row.categoryId) &&
@@ -106,8 +120,16 @@ class SearchSources(
         }.sortedBy { if (it.nameKey.startsWith(q)) 0 else 1 }.take(MAX_TITLE_ROWS)
     }
 
-    private companion object {
-        const val MAX_TITLE_ROWS = 60
-        const val FILTERED_INDEX_SCAN_LIMIT = 5_000
+    companion object {
+        private const val MAX_TITLE_ROWS = 60
+        private const val FTS_FILTERED_LIMIT = 200
+        private const val FILTERED_INDEX_SCAN_LIMIT = 5_000
+        private val TOKEN_REGEX = Regex("[\\p{L}\\p{N}]{2,}")
+
+        /** Builds a safe SQLite FTS4 prefix query (`"tok1* tok2*"`), or null if no searchable tokens exist. */
+        fun ftsPrefixQuery(normalized: String): String? {
+            val tokens = TOKEN_REGEX.findAll(normalized).map { "${it.value}*" }.distinct().take(6).toList()
+            return tokens.takeIf { it.isNotEmpty() }?.joinToString(" ")
+        }
     }
 }

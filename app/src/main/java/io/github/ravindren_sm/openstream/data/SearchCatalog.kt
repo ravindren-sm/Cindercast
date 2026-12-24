@@ -149,41 +149,78 @@ class SearchCatalog(private val session: PortalSession, private val maxPages: In
     @Volatile private var serverChannelSearchIgnored = false
     @Volatile private var channelsFailedAt = 0L
 
+    private data class CacheEntry(val results: SearchResults, val atMs: Long)
+    private val resultCache = object : LinkedHashMap<String, CacheEntry>(MAX_CACHE_ENTRIES, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CacheEntry>?) = size > MAX_CACHE_ENTRIES
+    }
+
+    /** Clears the short-TTL in-memory search result cache. */
+    fun clearCache() = synchronized(resultCache) { resultCache.clear() }
+
     /**
      * Searches titles and channels (channels only when no filter is on, since channels have no category, genre or rating).
      *
-     * Language and category filters: the portal is first asked once for all categories and the answer is narrowed here by
-     * each title's `category_id`, so every matching category counts (asking one category per request could only cover a
-     * few). Portals that do not send `category_id` are asked one category at a time, up to six. Genre and rating filters
-     * are applied here to what the portal returns.
-     *
-     * When filters leave nothing but the text alone matches something, those unfiltered matches are returned with
-     * [SearchResults.relaxed] set, so the viewer sees that the title exists and that the filters hid it.
+     * Checks a short-TTL LRU cache first, then an optional [localVodLookup] (SQLite FTS4 index) to avoid portal VOD
+     * calls whenever local matches exist. Falls back to the portal seamlessly when the local index is empty or misses.
      */
-    fun search(query: String, filters: SearchFilters = SearchFilters(), categories: List<VodCategory> = emptyList(), policy: ContentPolicy = ContentPolicy(), personal: Personalization? = null, enrich: (List<VodItem>) -> List<VodItem> = { it }, cachedPrograms: (String) -> List<ProgramHit> = { emptyList() }): CatalogResult<SearchResults> {
+    fun search(
+        query: String,
+        filters: SearchFilters = SearchFilters(),
+        categories: List<VodCategory> = emptyList(),
+        policy: ContentPolicy = ContentPolicy(),
+        personal: Personalization? = null,
+        enrich: (List<VodItem>) -> List<VodItem> = { it },
+        cachedPrograms: (String) -> List<ProgramHit> = { emptyList() },
+        localVodLookup: ((query: String, filters: SearchFilters, plan: CategoryPlan, policy: ContentPolicy) -> List<VodItem>?)? = null,
+        nowMs: Long = System.currentTimeMillis(),
+    ): CatalogResult<SearchResults> {
         if (policy.allowedCategoryIds != null && policy.allowedCategoryIds.isEmpty()) {
             return CatalogResult.Ok(SearchResults(emptyList(), emptyList(), emptyList(), note = "No categories are allowed for this profile."))
         }
-        val globalCache = mutableListOf<VodItem>()
-        var globalFetched = false
-        val first = searchOnce(query, filters, categories, policy, personal, enrich, cachedPrograms, globalCache, onGlobalFetched = { globalFetched = true })
-        if (!filters.isActive) return first
-        val r = (first as? CatalogResult.Ok)?.value ?: return first
-        if (!(r.movies.isEmpty() && r.shows.isEmpty())) return first
-        // Stepped relaxation: first drop genre/rating/year/quality/category while preserving the user's language (and scope).
-        val prefetched = if (globalFetched) globalCache else null
-        if (filters.languages.isNotEmpty() && filters != SearchFilters(languages = filters.languages, scope = filters.scope)) {
-            val langOnly = SearchFilters(languages = filters.languages, scope = filters.scope)
-            val langRes = (searchOnce(query, langOnly, categories, policy, personal, enrich, cachedPrograms, prefetched = prefetched) as? CatalogResult.Ok)?.value
-            if (langRes != null && !langRes.isEmpty) {
-                SearchHooks.event("relaxed-keep-lang movies=${langRes.movies.size} shows=${langRes.shows.size}")
-                return CatalogResult.Ok(SearchResults(langRes.movies, langRes.shows, langRes.channels, langRes.channelsFailed, note = langRes.note, relaxed = true, programs = langRes.programs))
+        val cacheKey = "${SearchRanking.normalize(query)}\u0001${filters.encode()}\u0001${policy.hashCode()}\u0001${personal != null}"
+        synchronized(resultCache) {
+            resultCache[cacheKey]?.takeIf { nowMs - it.atMs < CACHE_TTL_MS }?.let {
+                SearchHooks.event("cache-hit")
+                return CatalogResult.Ok(it.results)
             }
         }
-        val loose = (searchOnce(query, SearchFilters(), categories, policy, personal, enrich, cachedPrograms, prefetched = prefetched) as? CatalogResult.Ok)?.value ?: return first
-        if (loose.isEmpty) return first
-        SearchHooks.event("relaxed movies=${loose.movies.size} shows=${loose.shows.size}")
-        return CatalogResult.Ok(SearchResults(loose.movies, loose.shows, loose.channels, loose.channelsFailed, note = loose.note, relaxed = true, programs = loose.programs))
+        val globalCache = mutableListOf<VodItem>()
+        var globalFetched = false
+        val first = searchOnce(query, filters, categories, policy, personal, enrich, cachedPrograms, globalCache, onGlobalFetched = { globalFetched = true }, localVodLookup = localVodLookup)
+        val finalResult: CatalogResult<SearchResults> = if (!filters.isActive) {
+            first
+        } else {
+            val r = (first as? CatalogResult.Ok)?.value
+            if (r == null || !(r.movies.isEmpty() && r.shows.isEmpty())) {
+                first
+            } else {
+                // Stepped relaxation: first drop genre/rating/year/quality/category while preserving the user's language (and scope).
+                val prefetched = if (globalFetched) globalCache else null
+                var relaxedResult: CatalogResult<SearchResults>? = null
+                if (filters.languages.isNotEmpty() && filters != SearchFilters(languages = filters.languages, scope = filters.scope)) {
+                    val langOnly = SearchFilters(languages = filters.languages, scope = filters.scope)
+                    val langRes = (searchOnce(query, langOnly, categories, policy, personal, enrich, cachedPrograms, prefetched = prefetched, localVodLookup = localVodLookup) as? CatalogResult.Ok)?.value
+                    if (langRes != null && !langRes.isEmpty) {
+                        SearchHooks.event("relaxed-keep-lang movies=${langRes.movies.size} shows=${langRes.shows.size}")
+                        relaxedResult = CatalogResult.Ok(SearchResults(langRes.movies, langRes.shows, langRes.channels, langRes.channelsFailed, note = langRes.note, relaxed = true, programs = langRes.programs))
+                    }
+                }
+                if (relaxedResult != null) {
+                    relaxedResult
+                } else {
+                    val loose = (searchOnce(query, SearchFilters(), categories, policy, personal, enrich, cachedPrograms, prefetched = prefetched, localVodLookup = localVodLookup) as? CatalogResult.Ok)?.value
+                    if (loose == null || loose.isEmpty) first
+                    else {
+                        SearchHooks.event("relaxed movies=${loose.movies.size} shows=${loose.shows.size}")
+                        CatalogResult.Ok(SearchResults(loose.movies, loose.shows, loose.channels, loose.channelsFailed, note = loose.note, relaxed = true, programs = loose.programs))
+                    }
+                }
+            }
+        }
+        if (finalResult is CatalogResult.Ok) {
+            synchronized(resultCache) { resultCache[cacheKey] = CacheEntry(finalResult.value, nowMs) }
+        }
+        return finalResult
     }
 
     private fun searchOnce(
@@ -197,6 +234,7 @@ class SearchCatalog(private val session: PortalSession, private val maxPages: In
         globalOut: MutableList<VodItem>? = null,
         onGlobalFetched: () -> Unit = {},
         prefetched: List<VodItem>? = null,
+        localVodLookup: ((query: String, filters: SearchFilters, plan: CategoryPlan, policy: ContentPolicy) -> List<VodItem>?)? = null,
     ): CatalogResult<SearchResults> {
         val q = query.trim()
         val effectiveAllowed = policy.allowedCategoryIds?.minus(policy.hiddenCategoryIds)
@@ -250,7 +288,12 @@ class SearchCatalog(private val session: PortalSession, private val maxPages: In
         }
 
         if (filters.scope != SearchScope.LIVE) {
-            if (plan.ids == null) {
+            val localHits = localVodLookup?.invoke(q, filters, plan, policy)?.takeIf { it.isNotEmpty() }
+            if (localHits != null) {
+                titles += localHits
+                titles.forEach { if (it.categoryId in subsCategories) hinted += it.id }
+                SearchHooks.event("vod path=local-fts hits=${localHits.size}")
+            } else if (plan.ids == null) {
                 if (prefetched != null) {
                     titles += prefetched
                 } else {
@@ -397,5 +440,7 @@ class SearchCatalog(private val session: PortalSession, private val maxPages: In
         private const val EARLY_STOP_MATCHES = 12
         private const val CHANNELS_RETRY_NANOS = 5 * 60 * 1_000_000_000L
         private const val PER_CATEGORY_CAP = 4
+        private const val MAX_CACHE_ENTRIES = 20
+        private const val CACHE_TTL_MS = 5 * 60_000L
     }
 }

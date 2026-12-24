@@ -190,6 +190,7 @@ class KidsSearchPolicyTest {
 
         // Now simulate a portal that omits category_id in global search results.
         includeCategoryIdsInPortalSearch = false
+        catalog.clearCache()
         searchPaths.clear()
         val res2 = (catalog.search("toy", categories = categories, policy = policy) as CatalogResult.Ok).value
         assertEquals(listOf("m1"), res2.movies.map { it.best.id })

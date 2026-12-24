@@ -16,11 +16,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
     entities = [
         ProfileEntity::class, HouseholdEntity::class, FavoriteEntity::class, HistoryEntity::class,
         PinnedCategoryEntity::class, KidsAllowedCategoryEntity::class, RecentSearchEntity::class,
-        CatalogTitleEntity::class, IndexProgressEntity::class, ViewingStatEntity::class, TitleTagEntity::class,
+        CatalogTitleEntity::class, CatalogTitleFtsEntity::class, IndexProgressEntity::class, ViewingStatEntity::class, TitleTagEntity::class,
         SportsReminderEntity::class, HiddenCategoryEntity::class, CustomChannelGroupEntity::class,
         CustomChannelGroupMemberEntity::class,
     ],
-    version = 9,
+    version = 10,
     exportSchema = true,
 )
 abstract class OpenStreamDb : RoomDatabase() {
@@ -116,9 +116,21 @@ abstract class OpenStreamDb : RoomDatabase() {
             }
         }
 
+        /** Version 10: FTS4 external-content index over catalog_titles(nameKey) for instant multi-word prefix search. */
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE VIRTUAL TABLE IF NOT EXISTS `catalog_titles_fts` USING FTS4(`nameKey` TEXT NOT NULL, content=`catalog_titles`)")
+                db.execSQL("CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_catalog_titles_fts_BEFORE_UPDATE BEFORE UPDATE ON `catalog_titles` BEGIN DELETE FROM `catalog_titles_fts` WHERE `docid`=OLD.`rowid`; END")
+                db.execSQL("CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_catalog_titles_fts_BEFORE_DELETE BEFORE DELETE ON `catalog_titles` BEGIN DELETE FROM `catalog_titles_fts` WHERE `docid`=OLD.`rowid`; END")
+                db.execSQL("CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_catalog_titles_fts_AFTER_UPDATE AFTER UPDATE ON `catalog_titles` BEGIN INSERT INTO `catalog_titles_fts`(`docid`, `nameKey`) VALUES (NEW.`rowid`, NEW.`nameKey`); END")
+                db.execSQL("CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_catalog_titles_fts_AFTER_INSERT AFTER INSERT ON `catalog_titles` BEGIN INSERT INTO `catalog_titles_fts`(`docid`, `nameKey`) VALUES (NEW.`rowid`, NEW.`nameKey`); END")
+                db.execSQL("INSERT INTO `catalog_titles_fts`(`catalog_titles_fts`) VALUES('rebuild')")
+            }
+        }
+
         fun get(context: Context): OpenStreamDb = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, OpenStreamDb::class.java, "openstream.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9).build().also { instance = it }
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10).build().also { instance = it }
         }
 
         /** An in-memory database for tests. */

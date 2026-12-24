@@ -147,6 +147,11 @@ data class CatalogTitleEntity(
     @androidx.room.ColumnInfo(defaultValue = "0") val ord: Int = 0,
 )
 
+/** SQLite FTS4 external-content index over [CatalogTitleEntity.nameKey] for sub-5 ms prefix searches. */
+@androidx.room.Fts4(contentEntity = CatalogTitleEntity::class)
+@Entity(tableName = "catalog_titles_fts")
+data class CatalogTitleFtsEntity(val nameKey: String)
+
 /** How far the title crawl has got in one category. */
 @Entity(tableName = "index_progress")
 data class IndexProgressEntity(

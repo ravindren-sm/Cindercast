@@ -213,7 +213,7 @@ class ProfileRepositoryV9Test {
         helper.close()
 
         val migrated = Room.databaseBuilder(context, OpenStreamDb::class.java, dbFile.absolutePath)
-            .addMigrations(OpenStreamDb.MIGRATION_8_9)
+            .addMigrations(OpenStreamDb.MIGRATION_8_9, OpenStreamDb.MIGRATION_9_10)
             .allowMainThreadQueries()
             .build()
         try {

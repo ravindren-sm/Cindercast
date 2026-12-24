@@ -98,6 +98,31 @@ interface RecentSearchDao {
 interface CatalogIndexDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putTitles(items: List<CatalogTitleEntity>)
     @Query("SELECT COUNT(*) FROM catalog_titles") suspend fun titleCount(): Int
+
+    /** Fast SQLite FTS4 prefix search over `nameKey`. */
+    @Query("""SELECT c.* FROM catalog_titles c JOIN catalog_titles_fts f ON c.rowid = f.docid
+        WHERE f.nameKey MATCH :ftsQuery LIMIT :limit""")
+    suspend fun matchFts(ftsQuery: String, limit: Int): List<CatalogTitleEntity>
+
+    /** FTS4 search with category, kind, year, and rating filters pushed into SQLite. */
+    @Query("""SELECT c.* FROM catalog_titles c JOIN catalog_titles_fts f ON c.rowid = f.docid
+        WHERE f.nameKey MATCH :ftsQuery
+          AND (:filterCats = 0 OR c.categoryId IN (:categoryIds))
+          AND (:kind IS NULL OR c.kind = :kind)
+          AND (:minYear IS NULL OR CAST(SUBSTR(c.year, 1, 4) AS INTEGER) >= :minYear)
+          AND (:minRating IS NULL OR COALESCE(c.imdbRating, c.kinopoiskRating) >= :minRating OR (:includeUnrated = 1 AND c.imdbRating IS NULL AND c.kinopoiskRating IS NULL))
+        ORDER BY COALESCE(c.imdbRating, c.kinopoiskRating, 0.0) DESC, c.ord ASC
+        LIMIT :limit""")
+    suspend fun searchFtsFiltered(
+        ftsQuery: String,
+        filterCats: Int,
+        categoryIds: List<String>,
+        kind: String?,
+        minYear: Int?,
+        minRating: Double?,
+        includeUnrated: Int,
+        limit: Int,
+    ): List<CatalogTitleEntity>
     /** Titles whose name starts with the text or has a word that does; [prefix] and [wordPrefix] are the LIKE patterns. */
     @Query("SELECT * FROM catalog_titles WHERE nameKey LIKE :prefix ESCAPE '\\' OR nameKey LIKE :wordPrefix ESCAPE '\\' LIMIT :limit")
     suspend fun match(prefix: String, wordPrefix: String, limit: Int): List<CatalogTitleEntity>
