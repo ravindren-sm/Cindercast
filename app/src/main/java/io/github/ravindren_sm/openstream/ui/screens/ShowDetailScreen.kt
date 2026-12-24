@@ -443,6 +443,11 @@ private fun EpisodeList(
     val listState = state.episodeListState
     val scope = rememberCoroutineScope()
 
+    var staged by remember(paged) { mutableStateOf(false) }
+    LaunchedEffect(paged) {
+        withFrameNanos { }
+        staged = true
+    }
     LaunchedEffect(paged) {
         if (paged.items.isEmpty() && !paged.exhausted) withContext(Dispatchers.IO) { paged.loadNext() }
         snapshotFlow { (listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1) to paged.items.size }
@@ -454,11 +459,21 @@ private fun EpisodeList(
     }
 
     when {
-        paged.items.isEmpty() && paged.error == null && !paged.exhausted -> Text("Loading episodes…", style = Tokens.BodyLarge, color = Tokens.TextSecondary)
+        !staged || (paged.items.isEmpty() && paged.error == null && !paged.exhausted) -> Column(verticalArrangement = Arrangement.spacedBy(Spacing.S1), modifier = Modifier.fillMaxWidth()) {
+            Text("Loading episodes…", style = Tokens.Body, color = Tokens.TextSecondary)
+            repeat(5) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(56.dp)
+                        .background(Tokens.SurfaceEmpty, RoundedCornerShape(Radii.Sm)),
+                )
+            }
+        }
         paged.items.isEmpty() && paged.error == null -> Text("No episodes in this season.", style = Tokens.BodyLarge, color = Tokens.TextSecondary)
         paged.items.isEmpty() -> Retry(paged.error!!, memory) { scope.launch { withContext(Dispatchers.IO) { paged.loadNext() } } }
         else -> LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(Spacing.S1), modifier = Modifier.fillMaxWidth()) {
-            itemsIndexed(paged.items, key = { _, e -> e.id }) { index, episode ->
+            itemsIndexed(paged.items, key = { _, e -> e.id }, contentType = { _, _ -> "episode" }) { index, episode ->
                 val resumeKey = state.resumeKeyFor(episode)
                 val isWatched = resumeKey != null && resumeKey in completedKeys
                 val saved = resumeKey?.let(resume::get)

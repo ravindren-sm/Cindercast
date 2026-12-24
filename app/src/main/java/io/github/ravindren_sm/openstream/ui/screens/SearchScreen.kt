@@ -8,11 +8,13 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -23,6 +25,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import io.github.ravindren_sm.openstream.ui.focus.keepHorizontalFocus
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -229,12 +233,29 @@ fun SearchScreen(
                 if (connected) "Type at least two letters." else "Waiting for the portal connection…",
                 style = Tokens.Body, color = Tokens.TextSecondary,
             )
-            SearchPhase.Loading -> Text("Searching…", style = Tokens.Body, color = Tokens.TextSecondary)
+            SearchPhase.Loading -> {
+                Text("Searching…", style = Tokens.Body, color = Tokens.TextSecondary)
+                if (shown == null) {
+                    androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(Spacing.S3), modifier = Modifier.padding(vertical = Spacing.S1)) {
+                        repeat(6) {
+                            Box(
+                                Modifier
+                                    .width(190.dp)
+                                    .height(285.dp)
+                                    .clip(RoundedCornerShape(io.github.ravindren_sm.openstream.ui.theme.Radii.Md))
+                                    .background(Tokens.SurfaceEmpty),
+                            )
+                        }
+                    }
+                }
+            }
             is SearchPhase.Failed -> Text(phase.message, style = Tokens.BodyLarge, color = Tokens.StatusError)
             is SearchPhase.Done -> Unit
         }
         if (shown != null && phase !is SearchPhase.Failed) {
-            Results(shown, state.query.trim(), state.filters.isActive, state.filters.summary { id -> state.categories.firstOrNull { it.id == id }?.title }, portalUrl, memory, isFavoriteVod, isFavoriteChannel, onOpenChannel, onOpenProgram, onOpenMovie, onOpenShow)
+            Box(Modifier.graphicsLayer { alpha = if (phase is SearchPhase.Loading) 0.65f else 1f }) {
+                Results(shown, state.query.trim(), state.filters.isActive, state.filters.summary { id -> state.categories.firstOrNull { it.id == id }?.title }, portalUrl, memory, isFavoriteVod, isFavoriteChannel, onOpenChannel, onOpenProgram, onOpenMovie, onOpenShow)
+            }
         }
         IndexPanel(state.index, memory, onEnableIndex, onPauseIndex)
     }

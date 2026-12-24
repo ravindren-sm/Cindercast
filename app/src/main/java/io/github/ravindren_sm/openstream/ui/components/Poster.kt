@@ -3,6 +3,8 @@ package io.github.ravindren_sm.openstream.ui.components
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -17,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import io.github.ravindren_sm.openstream.ui.theme.Tokens
 import kotlinx.coroutines.CompletableDeferred
@@ -119,12 +122,27 @@ object PosterLoader {
     }
 }
 
-/** A poster that fills its parent, with a flat placeholder until (or unless) the image arrives. */
+private val PosterFadeSpec = tween<Float>(durationMillis = 120)
+
+/** A poster that fills its parent, with an instant handoff when cached and a draw-phase fade-in when newly fetched. */
 @Composable
 fun Poster(url: String?, modifier: Modifier = Modifier, targetWidthPx: Int = 400) {
+    val wasCached = remember(url) { url != null && PosterLoader.cached(url) != null }
     var image by remember(url) { mutableStateOf(url?.let { PosterLoader.cached(it) }) }
     LaunchedEffect(url) { if (image == null && url != null) image = PosterLoader.load(url, targetWidthPx) }
+    val alphaState = if (!wasCached) {
+        animateFloatAsState(targetValue = if (image != null) 1f else 0f, animationSpec = PosterFadeSpec, label = "posterAlpha")
+    } else null
     Box(modifier.background(Tokens.SurfaceEmpty)) {
-        image?.let { Image(it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
+        image?.let {
+            Image(
+                it,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize().then(
+                    if (alphaState != null) Modifier.graphicsLayer { alpha = alphaState.value } else Modifier,
+                ),
+            )
+        }
     }
 }
