@@ -293,7 +293,7 @@ private fun Results(
     if (r.programs.isNotEmpty()) {
         Text("On now & upcoming", style = Tokens.TitleMedium, color = Tokens.TextPrimary)
         LazyRow(modifier = Modifier.keepHorizontalFocus(memory, searchProgramFocusId(0)), horizontalArrangement = Arrangement.spacedBy(Spacing.S3), contentPadding = Spacing.CardRow) {
-            itemsIndexed(r.programs, key = { i, p -> "$i:${p.title}" }) { i, p ->
+            itemsIndexed(r.programs, key = { i, p -> "$i:${p.title}" }, contentType = { _, _ -> "search-prog" }) { i, p ->
                 ChannelCard(
                     searchProgramFocusId(i),
                     if (p.live) "LIVE" else "SOON",
@@ -307,7 +307,7 @@ private fun Results(
     if (r.channelGroups.isNotEmpty()) {
         Text("Channels", style = Tokens.TitleMedium, color = Tokens.TextPrimary)
         LazyRow(modifier = Modifier.keepHorizontalFocus(memory, searchChannelFocusId(0)), horizontalArrangement = Arrangement.spacedBy(Spacing.S3), contentPadding = Spacing.CardRow) {
-            itemsIndexed(r.channelGroups, key = { _, g -> g.key }) { i, g ->
+            itemsIndexed(r.channelGroups, key = { _, g -> g.key }, contentType = { _, _ -> "search-ch" }) { i, g ->
                 val badge = if (g.count > 1) " (${g.count} feeds)" else ""
                 val fav = if (g.feeds.any(isFavoriteChannel)) "  $HEART" else ""
                 ChannelCard(searchChannelFocusId(i), g.best.number, g.best.name + badge + fav, memory, { onOpenChannel(g.feeds) })
@@ -328,7 +328,7 @@ private fun PosterRow(
     if (items.isEmpty()) return
     Text(heading, style = Tokens.TitleMedium, color = Tokens.TextPrimary)
     LazyRow(modifier = Modifier.keepHorizontalFocus(memory, idOf(0)), horizontalArrangement = Arrangement.spacedBy(Spacing.S3), contentPadding = Spacing.CardRow) {
-        itemsIndexed(items, key = { _, g -> g.best.id }) { i, g ->
+        itemsIndexed(items, key = { _, g -> g.best.id }, contentType = { _, _ -> "search-vod" }) { i, g ->
             val v = g.best
             OsFocusable(id = idOf(i), memory = memory, variant = FocusVariant.CARD, onSelect = { onOpen(g) }, modifier = Modifier.width(190.dp)) { _ ->
                 Column(Modifier.background(Tokens.Surface1)) {

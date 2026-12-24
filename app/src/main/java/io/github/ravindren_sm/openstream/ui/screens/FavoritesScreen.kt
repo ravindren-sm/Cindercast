@@ -112,7 +112,7 @@ fun FavoritesScreen(
         if (channelGroups.isNotEmpty()) {
             Text("Channels", style = Tokens.TitleMedium, color = Tokens.TextPrimary)
             LazyRow(modifier = Modifier.keepHorizontalFocus(memory, favChannelFocusId(0)), horizontalArrangement = Arrangement.spacedBy(Spacing.S3), contentPadding = Spacing.CardRow) {
-                itemsIndexed(channelGroups, key = { _, g -> g.key }) { i, group ->
+                itemsIndexed(channelGroups, key = { _, g -> g.key }, contentType = { _, _ -> "fav-ch-group" }) { i, group ->
                     val best = group.best
                     ChannelCard(
                         id = favChannelFocusId(i),
@@ -181,7 +181,7 @@ private fun TitleRow(
     if (items.isEmpty()) return
     Text(heading, style = Tokens.TitleMedium, color = Tokens.TextPrimary)
     LazyRow(modifier = Modifier.keepHorizontalFocus(memory, idOf(0)), horizontalArrangement = Arrangement.spacedBy(Spacing.S3), contentPadding = Spacing.CardRow) {
-        itemsIndexed(items, key = { _, f -> f.refId }) { i, f ->
+        itemsIndexed(items, key = { _, f -> f.refId }, contentType = { _, _ -> "fav-vod" }) { i, f ->
             OsFocusable(id = idOf(i), memory = memory, variant = FocusVariant.CARD, onSelect = { onOpen(f) }, modifier = Modifier.width(190.dp).onMenuKey { onRemove(f, i) }) { _ ->
                 Column(Modifier.background(Tokens.Surface1)) {
                     Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f)) {

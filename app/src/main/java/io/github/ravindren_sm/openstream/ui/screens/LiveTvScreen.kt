@@ -688,17 +688,24 @@ private fun ChannelList(
     // Incremental collapsing preserves first-seen group order so rows above focus never shift during paging.
     var groups by remember(paged) {
         mutableStateOf(
-            if (paged.items.isEmpty()) emptyList()
+            if (paged.items.isEmpty() || paged.items.size > 30) emptyList()
             else ChannelGrouping.group(paged.items, healthRegistry),
         )
     }
     LaunchedEffect(paged, paged.items.size, paged.exhausted, healthRegistry) {
-        if (paged.items.isEmpty()) {
+        val snapshot = paged.items.toList()
+        if (snapshot.isEmpty()) {
             groups = emptyList()
-        } else if (paged.exhausted && paged.items.size <= ChannelSorting.CAP) {
-            groups = ChannelGrouping.group(paged.items, healthRegistry)
         } else {
-            groups = ChannelGrouping.collapseIncremental(groups, paged.items, healthRegistry)
+            val prev = groups
+            val exhausted = paged.exhausted
+            groups = withContext(Dispatchers.Default) {
+                if (exhausted && snapshot.size <= ChannelSorting.CAP) {
+                    ChannelGrouping.group(snapshot, healthRegistry)
+                } else {
+                    ChannelGrouping.collapseIncremental(prev, snapshot, healthRegistry)
+                }
+            }
         }
     }
 

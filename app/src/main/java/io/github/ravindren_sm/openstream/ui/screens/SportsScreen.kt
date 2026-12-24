@@ -65,9 +65,9 @@ sealed interface SportsEntry {
     /** A league's games (found in the channel guides by the games search). */
     data class Games(val league: League) : SportsEntry { override val label get() = league.label }
     /** A live channel group about sport. */
-    data class Live(val genre: LiveGenre) : SportsEntry { override val label get() = PortalText.decodeEntities(genre.title) }
+    data class Live(val genre: LiveGenre) : SportsEntry { override val label: String = PortalText.decodeEntities(genre.title) }
     /** An on-demand category about sport; Select opens it in Movies or Shows. */
-    data class OnDemand(val kind: VodKind, val category: VodCategory) : SportsEntry { override val label get() = PortalText.decodeEntities(category.title) }
+    data class OnDemand(val kind: VodKind, val category: VodCategory) : SportsEntry { override val label: String = PortalText.decodeEntities(category.title) }
 }
 
 /** What the Sports tab keeps while the viewer is elsewhere (held by the app shell, like the Live TV state). */
@@ -186,7 +186,7 @@ fun SportsScreen(
                 state = state.railState, verticalArrangement = Arrangement.spacedBy(Spacing.S1),
                 modifier = Modifier.enterAt(memory) { sportsRailFocusId(state.selected) },
             ) {
-                itemsIndexed(visibleEntries, key = { i, e -> "$i:${e.label}" }) { i, e ->
+                itemsIndexed(visibleEntries, key = { i, e -> "$i:${e.label}" }, contentType = { _, _ -> "sports-entry" }) { i, e ->
                     val prev = visibleEntries.getOrNull(i - 1)
                     // Section headings where the kind of entry changes.
                     val heading = when {
@@ -259,7 +259,7 @@ private fun LivePane(state: SportsState, loader: GuideLoader, playback: LivePlay
                 state = listState, verticalArrangement = Arrangement.spacedBy(Spacing.S1),
                 modifier = Modifier.weight(1f).fillMaxHeight().enterAt(memory) { sportsRowFocusId(listState.firstVisibleItemIndex) },
             ) {
-                itemsIndexed(paged.items, key = { _, c -> c.id }) { i, ch ->
+                itemsIndexed(paged.items, key = { _, c -> c.id }, contentType = { _, _ -> "sports-ch" }) { i, ch ->
                     ChannelGuideRow(
                         sportsRowFocusId(i), ch, loader, nowSec, memory, onGuide = { has -> hasGuide[ch.id] = has }, quietWhenEmpty = noGuideAtAll,
                         onFocusChange = { f -> if (f) previewed = ch else if (previewed?.id == ch.id) previewed = null },
@@ -339,7 +339,7 @@ private fun GamesPane(
         state = state.listState, verticalArrangement = Arrangement.spacedBy(Spacing.S1),
         modifier = Modifier.weight(1f).fillMaxHeight().enterAt(memory) { if (rows.isEmpty() && teams.isEmpty()) SPORTS_MORE_ID else sportsRowFocusId(state.listState.firstVisibleItemIndex.coerceAtMost(rows.size + teams.size - 1)) },
     ) {
-        itemsIndexed(rows, key = { _, r -> r.key }) { i, r ->
+        itemsIndexed(rows, key = { _, r -> r.key }, contentType = { _, _ -> "sports-game" }) { i, r ->
             val l = r.listing
             val game = (r as? GamesRow.Game)?.game
             val isGame = game != null || l.game
@@ -396,7 +396,7 @@ private fun GamesPane(
             }
             }
         }
-        itemsIndexed(teams, key = { _, c -> "team:${c.id}" }) { j, ch ->
+        itemsIndexed(teams, key = { _, c -> "team:${c.id}" }, contentType = { _, _ -> "sports-team" }) { j, ch ->
             val i = rows.size + j
             Column {
                 if (j == 0) {
@@ -477,7 +477,7 @@ private fun GamePage(
             state = state.feedState, verticalArrangement = Arrangement.spacedBy(Spacing.S1),
             modifier = Modifier.weight(1f).fillMaxHeight().enterAt(memory) { sportsRowFocusId(state.feedState.firstVisibleItemIndex) },
         ) {
-            itemsIndexed(channels, key = { i, c -> "$i:${c.id}" }) { i, ch ->
+            itemsIndexed(channels, key = { i, c -> "$i:${c.id}" }, contentType = { _, _ -> "sports-feed" }) { i, ch ->
                 val programme = game.feeds.getOrNull(i)?.programme
                 val hasReminder = programme != null && SportsReminderLogic.reminderId(ch.id, programme.startSec) in reminderIds
                 val canRemind = programme != null && (programme.startSec > nowSec || hasReminder)
