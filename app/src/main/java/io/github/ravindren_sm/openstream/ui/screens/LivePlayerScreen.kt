@@ -121,8 +121,28 @@ private val streamClient: OkHttpClient by lazy {
 internal fun createStreamPlayer(context: Context, preview: Boolean = false): ExoPlayer {
     val client = streamClient
     val dataSource = OkHttpDataSource.Factory(client).setUserAgent("AndroidXMedia3/${MediaLibraryInfo.VERSION}")
-    // If a hardware decoder fails, try the next one (a software decoder) before giving up.
-    val renderers = DefaultRenderersFactory(context).setEnableDecoderFallback(true)
+    // Hardware-accelerated decode tuned for Fire TV Stick 4K 2nd Gen (MT8696D / Fire OS 8 API 30):
+    // - Async MediaCodec queueing on API 30+ offloads buffer queueing off the playback thread (smoother zapping on Cortex-A55).
+    // - Decoder fallback keeps software decode as a safety net if a hardware codec rejects a stream.
+    val renderers = DefaultRenderersFactory(context)
+        .setEnableDecoderFallback(true)
+        .apply {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                forceEnableMediaCodecAsynchronousQueueing()
+            }
+        }
+    // Full-screen players enable hardware tunneled playback (falls back cleanly when unsupported); preview / 2-up Multi-view
+    // players stay non-tunneled and cap adaptive renditions at 960x540 so two simultaneous panes never contend for one tunnel.
+    val trackSelector = androidx.media3.exoplayer.trackselection.DefaultTrackSelector(context).apply {
+        parameters = buildUponParameters()
+            .setTunnelingEnabled(!preview)
+            .apply { if (preview) setMaxVideoSize(960, 540) }
+            .build()
+    }
+    val audioAttributes = androidx.media3.common.AudioAttributes.Builder()
+        .setUsage(androidx.media3.common.C.USAGE_MEDIA)
+        .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MOVIE)
+        .build()
     // Up to 50 s or 40 MB ahead (Media3's default is 50 s with no byte cap). Bytes decide before time, so the cap holds for
     // high-bitrate streams. 40 MB is about a minute of a 5 Mbps channel and fits easily: the app's Java heap limit on the
     // target stick is 192 MB, of which it uses about 50 MB, and the health log has never shown the system low on memory. Films
@@ -135,14 +155,14 @@ internal fun createStreamPlayer(context: Context, preview: Boolean = false): Exo
         .setPrioritizeTimeOverSizeThresholds(false)
         .build()
     return ExoPlayer.Builder(context, renderers)
+        .setTrackSelector(trackSelector)
+        .setAudioAttributes(audioAttributes, !preview)
         .setLoadControl(load)
         .setMediaSourceFactory(DefaultMediaSourceFactory(context).setDataSourceFactory(dataSource))
         .build()
         .also { p ->
-            if (preview) {
-                p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
-                    .setMaxVideoSize(960, 540)
-                    .build()
+            if (!preview) {
+                p.videoChangeFrameRateStrategy = androidx.media3.common.C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS
             }
             PlayerHooks.newAnalyticsListeners().forEach { p.addAnalyticsListener(it) }
         }
