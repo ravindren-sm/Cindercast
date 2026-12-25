@@ -4,6 +4,8 @@ import io.github.ravindren_sm.openstream.provider.VodItem
 
 enum class SearchScope(val label: String) { ALL("All"), MOVIES("Movies"), SHOWS("Shows"), LIVE("Live") }
 
+enum class SearchSort(val label: String) { RELEVANCE("Best match"), NEWEST("Newest"), TOP_RATED("Top rated") }
+
 /**
  * What the viewer narrows a search to. All parts apply together (language AND genre AND category AND rating AND quality);
  * within one part, several choices mean "any of them". [minRottenTomatoes] is kept for when a ratings source is configured.
@@ -22,8 +24,9 @@ data class SearchFilters(
     val yearFrom: Int? = null,
     val maxAgeLevel: Int? = null,
     val includeUnrated: Boolean = false,
+    val sort: SearchSort = SearchSort.RELEVANCE,
 ) {
-    val isActive get() = englishSubtitles || languages.isNotEmpty() || genres.isNotEmpty() || categoryIds.isNotEmpty() || minRating != null || minRottenTomatoes != null || scope != SearchScope.ALL || quality != null || yearFrom != null || maxAgeLevel != null || includeUnrated
+    val isActive get() = englishSubtitles || languages.isNotEmpty() || genres.isNotEmpty() || categoryIds.isNotEmpty() || minRating != null || minRottenTomatoes != null || scope != SearchScope.ALL || quality != null || yearFrom != null || maxAgeLevel != null || includeUnrated || sort != SearchSort.RELEVANCE
 
     /** A compact text for saving: `lang=English|Hindi;genre=Comedy;cat=12|14;rating=7.0;rt=75`. Empty parts are left out. */
     fun encode(): String = listOfNotNull(
@@ -38,9 +41,11 @@ data class SearchFilters(
         yearFrom?.let { "year=$it" },
         maxAgeLevel?.let { "age=$it" },
         "unrated=1".takeIf { includeUnrated },
+        sort.takeIf { it != SearchSort.RELEVANCE }?.let { "sort=${it.name}" },
     ).joinToString(";")
 
     fun summary(categoryTitle: (String) -> String? = { it }): String = listOfNotNull(
+        sort.takeIf { it != SearchSort.RELEVANCE }?.label,
         scope.takeIf { it != SearchScope.ALL }?.label,
         quality,
         yearFrom?.let { "from $it" },
@@ -72,7 +77,8 @@ data class SearchFilters(
             val parts = text.split(';').mapNotNull { p -> p.split('=', limit = 2).takeIf { it.size == 2 }?.let { it[0] to it[1] } }.toMap()
             fun set(key: String) = parts[key]?.split('|')?.filter { it.isNotBlank() }?.toSet().orEmpty()
             val scope = SearchScope.entries.firstOrNull { it.name == parts["scope"] } ?: SearchScope.ALL
-            return SearchFilters(set("lang"), set("genre"), set("cat"), parts["rating"]?.toDoubleOrNull(), parts["rt"]?.toIntOrNull(), parts["subs"] == "1", scope, parts["qual"]?.takeIf { it in QUALITY_OPTIONS }, parts["year"]?.toIntOrNull(), parts["age"]?.toIntOrNull(), parts["unrated"] == "1")
+            val sort = SearchSort.entries.firstOrNull { it.name == parts["sort"] } ?: SearchSort.RELEVANCE
+            return SearchFilters(set("lang"), set("genre"), set("cat"), parts["rating"]?.toDoubleOrNull(), parts["rt"]?.toIntOrNull(), parts["subs"] == "1", scope, parts["qual"]?.takeIf { it in QUALITY_OPTIONS }, parts["year"]?.toIntOrNull(), parts["age"]?.toIntOrNull(), parts["unrated"] == "1", sort)
         }
     }
 }

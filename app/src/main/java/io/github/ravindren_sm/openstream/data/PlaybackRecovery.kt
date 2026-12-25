@@ -54,7 +54,7 @@ class PlaybackRecovery(
     companion object {
         const val RETRY_DELAY_MILLIS = 1_500L
         private const val MAX_REJOINS = 2
-        private val GONE = setOf(403, 404, 410)
+        private val GONE = setOf(401, 403, 404, 410)
 
         val RECOVERABLE: Set<Int> = setOf(
             PlaybackException.ERROR_CODE_DECODING_FAILED,

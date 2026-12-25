@@ -131,11 +131,12 @@ object ResumeKeys {
 /** Resolves a movie (or an episode's file) to a stream address with the portal's VOD create_link. */
 class VodPlayback(private val session: PortalSession) {
 
-    /** Blocking: call off the main thread. [item] must carry a playable cmd. */
-    fun resolve(item: VodItem): StreamLink {
+    /** Blocking: call off the main thread. [item] must carry a playable cmd. When [forceReauth] is true, refreshes the portal session first. */
+    fun resolve(item: VodItem, forceReauth: Boolean = false): StreamLink {
         val cmd = item.playableCmd ?: return StreamLink.Failed(LivePlayback.NO_ADDRESS)
         var link: VodLink? = null
         val result = session.withSession { m ->
+            if (forceReauth) m.refreshSession()
             m.call { c -> val (r, l) = c.vodLink(cmd); link = l; r }
         } ?: return StreamLink.Failed(LiveCatalog.NOT_CONNECTED)
         val found = link

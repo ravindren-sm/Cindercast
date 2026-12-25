@@ -155,6 +155,9 @@ object BackupCodec {
                 put("mac", ps.mac)
                 put("serial", ps.serial)
                 put("deviceId", ps.deviceId)
+                put("deviceId2", ps.deviceId2)
+                put("stbType", ps.stbType)
+                put("signature", ps.signature)
             })
         }
         p.tmdbKey?.let { put("tmdbKey", it) }
@@ -193,7 +196,15 @@ object BackupCodec {
         val portalSettings = (root["portalSettings"] as? JsonObject)?.let { ps ->
             val url = ps.str("portalUrl").orEmpty()
             val mac = ps.str("mac").orEmpty()
-            (PortalSettings.validate(url, mac, ps.str("serial").orEmpty(), ps.str("deviceId").orEmpty()) as? PortalSettings.Result.Valid)?.settings
+            (PortalSettings.validate(
+                url,
+                mac,
+                ps.str("serial").orEmpty(),
+                ps.str("deviceId").orEmpty(),
+                ps.str("deviceId2").orEmpty(),
+                ps.str("stbType").orEmpty(),
+                ps.str("signature").orEmpty(),
+            ) as? PortalSettings.Result.Valid)?.settings
         }
         val tmdbKey = root.str("tmdbKey")?.takeIf { it.isNotBlank() }
 

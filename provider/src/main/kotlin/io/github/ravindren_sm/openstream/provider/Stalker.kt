@@ -48,17 +48,21 @@ object StalkerRequests {
         "type" to "stb", "action" to "handshake", "token" to "", *deviceParams(ctx))
 
     fun profile(ctx: Context) = build(ctx, "Step 4b: get_profile (account status; activates the token)",
-        "type" to "stb", "action" to "get_profile", "hd" to "1", "stb_type" to "MAG250",
+        "type" to "stb", "action" to "get_profile", "hd" to "1", "stb_type" to ctx.stbType.ifEmpty { "MAG250" },
         "auth_second_step" to "1", "not_valid_token" to "0", *deviceParams(ctx))
 
-    /** Optional STB identity (serial number, device ID). Sent only when the user has entered them. */
-    private fun deviceParams(ctx: Context): Array<Pair<String, String>> = listOfNotNull(
-        ctx.serial.takeIf { it.isNotEmpty() }?.let { "sn" to it },
-        ctx.deviceId.takeIf { it.isNotEmpty() }?.let { "device_id" to it },
-        // Portals that check the device (for example "Device conflict - device_id mismatch") also
-        // want device_id2; STB emulators default it to the same value as the device ID.
-        ctx.deviceId.takeIf { it.isNotEmpty() }?.let { "device_id2" to it },
-    ).toTypedArray()
+    /** Optional STB identity (serial number, device ID, device ID 2, signature). Sent only when set. */
+    private fun deviceParams(ctx: Context): Array<Pair<String, String>> {
+        val effectiveId2 = ctx.deviceId2.ifEmpty { ctx.deviceId }
+        return listOfNotNull(
+            ctx.serial.takeIf { it.isNotEmpty() }?.let { "sn" to it },
+            ctx.deviceId.takeIf { it.isNotEmpty() }?.let { "device_id" to it },
+            // Portals that check the device (for example "Device conflict - device_id mismatch") also
+            // want device_id2; STB emulators default it to the same value as the device ID.
+            effectiveId2.takeIf { it.isNotEmpty() }?.let { "device_id2" to it },
+            ctx.signature.takeIf { it.isNotEmpty() }?.let { "signature" to it },
+        ).toTypedArray()
+    }
 
     fun genres(ctx: Context) = build(ctx, "Step 4c: live TV genres (categories)",
         "type" to "itv", "action" to "get_genres")
@@ -170,6 +174,9 @@ object StalkerRequests {
         val timezone: String = ZoneId.systemDefault().id,
         val serial: String = "",
         val deviceId: String = "",
+        val deviceId2: String = "",
+        val stbType: String = "",
+        val signature: String = "",
     )
 
     private fun build(ctx: Context, purpose: String, vararg params: Pair<String, String>): ProbeRequest {
@@ -328,11 +335,18 @@ class StalkerClient(
     private val identity: StalkerIdentity = StalkerIdentity.HONEST,
     private val serial: String = "",
     private val deviceId: String = "",
+    private val deviceId2: String = "",
+    private val stbType: String = "",
+    private val signature: String = "",
 ) {
     var token: String? = null
         private set
 
-    private fun ctx() = StalkerRequests.Context(portalUrl, mac, identity, token, serial = serial, deviceId = deviceId)
+    private fun ctx() = StalkerRequests.Context(
+        portalUrl, mac, identity, token,
+        serial = serial, deviceId = deviceId,
+        deviceId2 = deviceId2, stbType = stbType, signature = signature,
+    )
 
     fun handshake(): StalkerResult = call(StalkerRequests.handshake(ctx())) { js ->
         val t = (js as? JsonObject)?.str("token")

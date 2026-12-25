@@ -91,7 +91,11 @@ class PortalSession(
         manager = m
         if (m.start() == SessionManager.State.READY) {
             status = SessionStatus.Ready(m.accountExpiry?.take(10))
-            watchdog = executor.scheduleWithFixedDelay({ tick(m) }, intervalMillis, intervalMillis, TimeUnit.MILLISECONDS)
+            val effectiveIntervalMs = m.watchdogTimeoutSeconds
+                ?.takeIf { it >= 15 }
+                ?.let { (it * 700L).coerceIn(15_000L, intervalMillis) }
+                ?: intervalMillis
+            watchdog = executor.scheduleWithFixedDelay({ tick(m) }, effectiveIntervalMs, effectiveIntervalMs, TimeUnit.MILLISECONDS)
         } else {
             status = SessionStatus.Failed(ConnectionTester.friendly(m.failure))
         }
@@ -109,6 +113,14 @@ class PortalSession(
 
     companion object {
         private fun defaultManager(s: PortalSettings, interceptors: List<okhttp3.Interceptor>) =
-            SessionManager(StalkerClient(s.portalUrl, s.mac, HttpProbe(RequestPacer(), 1_000_000, interceptors), StalkerIdentity.HONEST, s.serial, s.deviceId))
+            SessionManager(
+                StalkerClient(
+                    s.portalUrl, s.mac,
+                    HttpProbe(RequestPacer(), 1_000_000, interceptors),
+                    StalkerIdentity.HONEST,
+                    s.serial, s.deviceId,
+                    s.deviceId2, s.stbType, s.signature,
+                ),
+            )
     }
 }

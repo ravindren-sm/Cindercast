@@ -31,21 +31,44 @@ class SessionManager(
     @Volatile var accountExpiry: String? = null
         private set
 
+    /** HTTP status returned by the most recent handshake call, if a response arrived. */
+    @Volatile var lastHandshakeStatus: Int? = null
+        private set
+
+    /** Raw Location header from a 301/302/307/308 handshake redirect (kept in memory only, never logged). */
+    @Volatile var redirectLocation: String? = null
+        private set
+
+    /** Watchdog timeout (in seconds) reported by get_profile, if present. */
+    @Volatile var watchdogTimeoutSeconds: Int? = null
+        private set
+
     private var lastReauthAt: Long? = null
 
     /** Handshake + profile. */
     @Synchronized
     fun start(): State {
         val hs = client.handshake()
+        val hsResp = hs.outcome as? ProbeOutcome.Response
+        lastHandshakeStatus = hsResp?.status
+        redirectLocation = hsResp?.takeIf { it.status in REDIRECT_CODES }?.header("Location")?.trim()?.takeIf { it.isNotEmpty() }
         if (!hs.ok || client.token == null) return fail("handshake failed (${statusOf(hs)})")
         val profile = client.profile()
         if (!profile.ok) return fail("profile failed (${statusOf(profile)})")
-        if (profile.field("status") != "0") return fail("account not authorized (status ${profile.field("status") ?: "?"})")
+        val status = profile.field("status")
+        if (status != "0") {
+            return fail(classifyProfileRejection(status, profile.field("msg"), profile.field("block_msg")))
+        }
         failure = null
         accountExpiry = profile.field("expire_billing_date")
+        watchdogTimeoutSeconds = profile.field("watchdog_timeout")?.toIntOrNull()
         state = State.READY
         return state
     }
+
+    /** Silently refreshes the portal session (rate-limited by [MIN_REAUTH_GAP_MILLIS]). */
+    @Synchronized
+    fun refreshSession(): Boolean = reauthenticate()
 
     /**
      * Runs [block] with the shared client. [isAuthFailure] says whether the result is the
@@ -89,5 +112,19 @@ class SessionManager(
     companion object {
         const val WATCHDOG_INTERVAL_MILLIS = 120_000L
         const val MIN_REAUTH_GAP_MILLIS = 30_000L
+        private val REDIRECT_CODES = setOf(301, 302, 307, 308)
+
+        /** Maps raw profile rejection fields to fixed, non-identifying reason strings. */
+        internal fun classifyProfileRejection(status: String?, msg: String?, blockMsg: String?): String {
+            val s = status ?: "?"
+            val text = "${msg.orEmpty()} ${blockMsg.orEmpty()}".lowercase()
+            return when {
+                "device_id" in text || "device conflict" in text || "serial" in text -> "device_id mismatch (status $s)"
+                "expir" in text || "tariff" in text || "billing" in text -> "account expired (status $s)"
+                "block" in text || "ban" in text || "suspend" in text -> "account blocked (status $s)"
+                "limit" in text || "already" in text || "max connection" in text -> "session limit (status $s)"
+                else -> "account not authorized (status $s)"
+            }
+        }
     }
 }

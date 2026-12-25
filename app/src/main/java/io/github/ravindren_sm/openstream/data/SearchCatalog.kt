@@ -45,20 +45,65 @@ object SearchRanking {
     /** The text as the viewer would compare it: HTML entities decoded, lower case, spaces collapsed. */
     fun normalize(text: String): String = PortalText.decodeEntities(text).lowercase().trim().replace(WHITESPACE_REGEX, " ")
 
-    /** The exact title first, then titles that start with the query, then those containing it, then the rest (the portal matched them on other fields). Order within a group is kept. */
-    fun rank(items: List<VodItem>, query: String, personal: Personalization? = null): List<VodItem> {
+    /** Composite relevance ranking (title match, subtitle match, recency, soft language preference, bounded rating, personalization), or explicit sort. */
+    fun rank(
+        items: List<VodItem>,
+        query: String,
+        personal: Personalization? = null,
+        preferredLanguages: Set<String> = emptySet(),
+        sort: SearchSort = SearchSort.RELEVANCE,
+        currentYear: Int = java.time.Year.now().value,
+    ): List<VodItem> {
         val q = normalize(query)
-        fun group(item: VodItem): Int {
-            val name = normalize(item.name)
-            // The exact title (ignoring a trailing "(Hindi)" or "[4K]" style tag) before longer names that start the same.
-            val bare = name.replace(TRAILING_TAG_REGEX, "").trim()
-            return when { name == q || bare == q -> 0; name.startsWith(q) -> 1; q in name -> 2; else -> 3 }
-        }
-        // Relevance first (starts with, contains, other); inside each group what the viewer watches comes first; then the portal's order.
+        val subtitleRegex = if (q.isNotEmpty()) Regex("[:\\-–|]\\s*" + Regex.escape(q) + "\\b") else null
         val scores = if (personal == null || personal.isEmpty) null else items.associateWith { personal.score(it) }
-        return items.withIndex()
-            .sortedWith(compareBy({ group(it.value) }, { -(scores?.get(it.value) ?: 0.0) }, { it.index }))
-            .map { it.value }
+        fun yearOf(item: VodItem): Int? = item.year?.trim()?.take(4)?.toIntOrNull()
+        fun relevanceScore(item: VodItem): Double {
+            val name = normalize(item.name)
+            val bare = name.replace(TRAILING_TAG_REGEX, "").trim()
+            val titleScore = when {
+                name == q || bare == q -> 100.0
+                name.startsWith(q) -> 85.0
+                subtitleRegex != null && subtitleRegex.containsMatchIn(name) -> 80.0
+                q.isNotEmpty() && startsAWord(name, q) -> 55.0
+                q.isNotEmpty() && q in name -> 40.0
+                else -> 10.0
+            }
+            val year = yearOf(item)
+            val recencyScore = when {
+                year == null -> 0.0
+                year >= currentYear -> 45.0
+                year == currentYear - 1 -> 35.0
+                year >= currentYear - 3 -> 22.0
+                year >= currentYear - 6 -> 10.0
+                year >= 2015 -> 4.0
+                else -> 0.0
+            }
+            val langScore = if (preferredLanguages.isEmpty()) {
+                0.0
+            } else {
+                val langs = FilterRules.languagesIn(item.name)
+                when {
+                    langs.isEmpty() -> 4.0
+                    langs.any { it in preferredLanguages } -> 8.0
+                    else -> -25.0
+                }
+            }
+            val rating = item.imdbRating ?: item.shownRating?.value
+            val ratingScore = if (rating != null && rating > 0.0) rating.coerceIn(0.0, 10.0) * 2.0 else 0.0
+            val personalScore = (scores?.get(item) ?: 0.0) * 15.0
+            return titleScore + recencyScore + langScore + ratingScore + personalScore
+        }
+        val comparator = when (sort) {
+            SearchSort.RELEVANCE -> compareByDescending<IndexedValue<VodItem>> { relevanceScore(it.value) }.thenBy { it.index }
+            SearchSort.NEWEST -> compareByDescending<IndexedValue<VodItem>> { yearOf(it.value) ?: Int.MIN_VALUE }
+                .thenByDescending { relevanceScore(it.value) }
+                .thenBy { it.index }
+            SearchSort.TOP_RATED -> compareByDescending<IndexedValue<VodItem>> { it.value.imdbRating ?: it.value.shownRating?.value ?: -1.0 }
+                .thenByDescending { relevanceScore(it.value) }
+                .thenBy { it.index }
+        }
+        return items.withIndex().sortedWith(comparator).map { it.value }
     }
 
     /**
@@ -351,7 +396,13 @@ class SearchCatalog(private val session: PortalSession, private val maxPages: In
                 (filters.minRating != null || policy.passes(it.shownRating?.value)) &&
                 matchesQuality(it.name, filters.quality)
         }
-        val ranked = SearchRanking.rank(kept, q, personal)
+        val ranked = SearchRanking.rank(
+            kept,
+            q,
+            personal,
+            preferredLanguages = filters.languages.ifEmpty { setOf("English") },
+            sort = filters.sort,
+        )
         val vodOnlyFilters = filters.genres.isNotEmpty() || filters.categoryIds.isNotEmpty() || filters.minRating != null || filters.minRottenTomatoes != null || filters.englishSubtitles
         val allowLive = !policy.isKids && (filters.scope == SearchScope.ALL || filters.scope == SearchScope.LIVE) && !vodOnlyFilters
         val (rawChannels, failed) = if (allowLive) findChannels(q) else emptyList<LiveChannel>() to false

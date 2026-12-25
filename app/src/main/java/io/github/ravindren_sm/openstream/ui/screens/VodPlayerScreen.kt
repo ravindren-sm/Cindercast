@@ -197,6 +197,8 @@ fun VodPlayerScreen(
     // The episode that follows: looked for near the end, offered in the last 30 s, started 8 s after the end.
     var upNextState: UpNextState by remember { mutableStateOf(UpNextState.Idle) }
     val id = target?.resumeKey
+    var hadPlayed by remember(id) { mutableStateOf(false) }
+    var rejoinNeedsReauth by remember(id) { mutableStateOf(false) }
     // The title playing now. The player listener and the save-on-exit code below are set up once, when the player opens; the
     // next episode changes [target] without reopening the player, so they read this instead of the first title's values
     // (otherwise the next episode's position was saved under the previous episode's name).
@@ -242,6 +244,7 @@ fun VodPlayerScreen(
             override fun onPlaybackStateChanged(state: Int) {
                 buffering = state == Player.STATE_BUFFERING
                 if (state == Player.STATE_READY) {
+                    hadPlayed = true
                     if (playbackState is VodPlaybackState.Recovering) playbackState = VodPlaybackState.Playing
                     if (!resumeApplied) {
                         resumeApplied = true
@@ -268,6 +271,14 @@ fun VodPlayerScreen(
                     io.github.ravindren_sm.openstream.data.DiagCategory.PLAYBACK,
                     "vod error code=${error.errorCodeName}",
                 )
+                val http = (error.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode
+                if (recovery.shouldRejoin(http, hadPlayed)) {
+                    savePosition()
+                    rejoinNeedsReauth = (http == 401 || http == 403)
+                    playbackState = VodPlaybackState.Recovering
+                    attempt++
+                    return
+                }
                 if (recovery.shouldRecover(error.errorCode)) {
                     // A momentary failure: pick up again from where it stopped, without the viewer doing anything.
                     playbackState = VodPlaybackState.Recovering
@@ -275,7 +286,6 @@ fun VodPlayerScreen(
                     recoveryJob[0] = scope.launch { delay(PlaybackRecovery.RETRY_DELAY_MILLIS); player.prepare() }
                     return
                 }
-                val http = (error.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode
                 playbackState = VodPlaybackState.Failed(PlaybackMessages.forError(error.errorCode, http))
             }
         }
@@ -313,11 +323,13 @@ fun VodPlayerScreen(
         resumeApplied = false
         recovery.reset()
         player.stop()
+        val forceReauth = rejoinNeedsReauth
+        rejoinNeedsReauth = false
         val link = withContext(Dispatchers.IO) {
             if (target.kind == CatchUpPlayback.KIND_CATCHUP) {
                 catchUpPlayback?.resolve(target) ?: StreamLink.Failed(CatchUpPlayback.UNAVAILABLE)
             } else {
-                playback.resolve(target.file)
+                playback.resolve(target.file, forceReauth = forceReauth)
             }
         }
         when (link) {

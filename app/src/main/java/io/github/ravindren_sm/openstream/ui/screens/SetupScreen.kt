@@ -75,13 +75,17 @@ fun SetupScreen(
     var mac by remember { mutableStateOf("") }
     var serial by remember { mutableStateOf("") }
     var deviceId by remember { mutableStateOf("") }
+    var deviceId2 by remember { mutableStateOf("") }
+    var stbType by remember { mutableStateOf("") }
+    var signature by remember { mutableStateOf("") }
+    var advancedOpen by remember { mutableStateOf(false) }
     var showProblems by remember { mutableStateOf(false) }
     var test by remember { mutableStateOf<TestResult>(TestResult.Idle) }
     var saveError by remember { mutableStateOf<String?>(null) }
     var companionServer by remember { mutableStateOf<CompanionServer?>(null) }
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
-    val validation = PortalSettings.validate(url, mac, serial, deviceId)
+    val validation = PortalSettings.validate(url, mac, serial, deviceId, deviceId2, stbType, signature)
 
     DisposableEffect(step, lifecycleOwner, companionPort) {
         if (step != SetupStep.PORTAL) {
@@ -104,6 +108,9 @@ fun SetupScreen(
                         mac = settings.mac
                         serial = settings.serial
                         deviceId = settings.deviceId
+                        deviceId2 = settings.deviceId2
+                        stbType = settings.stbType
+                        signature = settings.signature
                         showProblems = false
                         saveError = null
                         test = result
@@ -240,8 +247,49 @@ fun SetupScreen(
                     error = problemFor(PortalSettings.Problem.DEVICE_ID_BAD),
                     keyboardType = KeyboardType.Ascii,
                     imeAction = ImeAction.Done,
-                    downId = "setup-test",      // Down from here lands on "Test connection", not the nearest button
+                    downId = "setup-advanced-toggle",
                 )
+                val hasAdvancedError = problemFor(
+                    PortalSettings.Problem.DEVICE_ID2_BAD,
+                    PortalSettings.Problem.STB_TYPE_BAD,
+                    PortalSettings.Problem.SIGNATURE_BAD,
+                ) != null
+                OsButton(
+                    "setup-advanced-toggle",
+                    memory,
+                    if (advancedOpen) "Hide advanced identity" else "Advanced identity (optional)",
+                    onSelect = { advancedOpen = !advancedOpen },
+                )
+                if (advancedOpen || hasAdvancedError) {
+                    OsTextField(
+                        id = "setup-device-id2", memory = memory, value = deviceId2,
+                        onValueChange = { deviceId2 = it; test = TestResult.Idle; saveError = null },
+                        label = "Device ID 2 (optional)",
+                        hint = "Defaults to Device ID when left blank",
+                        error = problemFor(PortalSettings.Problem.DEVICE_ID2_BAD),
+                        keyboardType = KeyboardType.Ascii,
+                        downId = "setup-stb-type",
+                    )
+                    OsTextField(
+                        id = "setup-stb-type", memory = memory, value = stbType,
+                        onValueChange = { stbType = it; test = TestResult.Idle; saveError = null },
+                        label = "STB model (optional)",
+                        hint = "Defaults to MAG250 (e.g. MAG254 or MAG322)",
+                        error = problemFor(PortalSettings.Problem.STB_TYPE_BAD),
+                        keyboardType = KeyboardType.Ascii,
+                        downId = "setup-signature",
+                    )
+                    OsTextField(
+                        id = "setup-signature", memory = memory, value = signature,
+                        onValueChange = { signature = it; test = TestResult.Idle; saveError = null },
+                        label = "Signature (optional)",
+                        hint = "Only if your provider requires a separate device signature",
+                        error = problemFor(PortalSettings.Problem.SIGNATURE_BAD),
+                        keyboardType = KeyboardType.Ascii,
+                        imeAction = ImeAction.Done,
+                        downId = "setup-test",
+                    )
+                }
                 (validation as? PortalSettings.Result.Valid)?.settings?.takeIf { it.isCleartext }?.let {
                     Text("This address uses plain HTTP, so traffic to it is not encrypted. Many IPTV providers work this way.",
                         style = MaterialTheme.typography.bodyLarge, color = Tokens.StatusWarning)
@@ -270,8 +318,20 @@ fun SetupScreen(
                         "Connection verified" + (t.expiry?.let { ". Account active until $it" } ?: "") +
                             " · answered in ${t.elapsedMillis} ms.",
                         style = MaterialTheme.typography.bodyLarge, color = Tokens.StatusSuccess)
-                    is TestResult.Failure -> Text("Connection failed. ${t.message}",
-                        style = MaterialTheme.typography.bodyLarge, color = Tokens.StatusError)
+                    is TestResult.Failure -> Column(verticalArrangement = Arrangement.spacedBy(Spacing.S2)) {
+                        Text("Connection failed. ${t.message}",
+                            style = MaterialTheme.typography.bodyLarge, color = Tokens.StatusError)
+                        t.suggestedUrl?.let { suggested ->
+                            OsButton("setup-use-suggested", memory, t.suggestedLabel ?: "Use suggested address", onSelect = {
+                                url = suggested
+                                saveError = null
+                                val next = PortalSettings.validate(suggested, mac, serial, deviceId, deviceId2, stbType, signature) as? PortalSettings.Result.Valid
+                                    ?: return@OsButton
+                                test = TestResult.Testing
+                                scope.launch { test = withContext(Dispatchers.IO) { verifyPortal(next.settings) } }
+                            })
+                        }
+                    }
                 }
                 saveError?.let { Text(it, style = MaterialTheme.typography.bodyLarge, color = Tokens.StatusError) }
             }

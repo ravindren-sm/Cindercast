@@ -300,6 +300,7 @@ fun LivePlayerScreen(
     var attempt by remember { mutableIntStateOf(0) }
     /** This stream has shown a picture; a missing piece of it is then no reason to call the channel unavailable. */
     var hadPlayed by remember { mutableStateOf(claimed != null) }
+    var rejoinNeedsReauth by remember(channel?.id) { mutableStateOf(false) }
     var overlayTick by remember { mutableIntStateOf(0) }
     var overlayVisible by remember { mutableStateOf(true) }
     var paused by remember { mutableStateOf(claimed?.isPaused ?: false) }
@@ -422,6 +423,7 @@ fun LivePlayerScreen(
                 val http = (error.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode
                 if (recovery.shouldRejoin(http, hadPlayed)) {
                     // The live window moved past the playhead, or the link ran out: ask for a new one and go on at the live edge.
+                    rejoinNeedsReauth = (http == 401 || http == 403)
                     playbackState = LivePlaybackState.Recovering
                     attempt++
                     return
@@ -540,7 +542,9 @@ fun LivePlayerScreen(
         player.trackSelectionParameters = paramsBuilder.build()
         PlayerHooks.onChannel("${channel.number} ${channel.name}")
         if (zapped) { zapped = false; delay(350) }   // a held key moves on before this runs (the effect restarts), so only the last channel resolves
-        when (val link = withContext(Dispatchers.IO) { playback.resolve(channel) }) {
+        val forceReauth = rejoinNeedsReauth
+        rejoinNeedsReauth = false
+        when (val link = withContext(Dispatchers.IO) { playback.resolve(channel, forceReauth = forceReauth) }) {
             is StreamLink.Failed -> withContext(Dispatchers.Main.immediate) { triggerFallback(channel, link.message) }
             is StreamLink.Ok -> withContext(Dispatchers.Main.immediate) {
                 currentStreamUrl = link.url

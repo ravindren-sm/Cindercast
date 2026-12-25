@@ -17,9 +17,15 @@ class PortalSettings private constructor(
     val serial: String = "",
     /** Optional device ID; same purpose as [serial]. Empty = not sent. */
     val deviceId: String = "",
+    /** Optional second device ID; defaults to [deviceId] on the wire when empty. */
+    val deviceId2: String = "",
+    /** Optional STB model string (e.g. MAG254); defaults to MAG250 on the wire when empty. */
+    val stbType: String = "",
+    /** Optional STB signature sent on handshake/get_profile when non-empty. */
+    val signature: String = "",
 ) {
 
-    override fun toString() = "PortalSettings(portalUrl=<redacted>, mac=<redacted>, serial=<redacted>, deviceId=<redacted>)"
+    override fun toString() = "PortalSettings(portalUrl=<redacted>, mac=<redacted>, serial=<redacted>, deviceId=<redacted>, deviceId2=<redacted>, stbType=<redacted>, signature=<redacted>)"
 
     /** For on-screen display: scheme, then the host with all but its last 5 characters hidden. */
     fun maskedUrl(): String {
@@ -42,12 +48,16 @@ class PortalSettings private constructor(
     fun secrets(): Map<String, String> =
         mapOf("PORTAL_URL" to portalUrl, "EMU_MAC" to mac) +
             (if (serial.isNotEmpty()) mapOf("EMU_SERIAL" to serial) else emptyMap()) +
-            (if (deviceId.isNotEmpty()) mapOf("EMU_DEVICE_ID" to deviceId) else emptyMap())
+            (if (deviceId.isNotEmpty()) mapOf("EMU_DEVICE_ID" to deviceId) else emptyMap()) +
+            (if (deviceId2.isNotEmpty()) mapOf("EMU_DEVICE_ID2" to deviceId2) else emptyMap()) +
+            (if (signature.isNotEmpty()) mapOf("EMU_SIGNATURE" to signature) else emptyMap())
 
     fun toBytes(): ByteArray =
         Json.encodeToString(JsonObject.serializer(), JsonObject(mapOf(
             "portalUrl" to JsonPrimitive(portalUrl), "mac" to JsonPrimitive(mac),
             "serial" to JsonPrimitive(serial), "deviceId" to JsonPrimitive(deviceId),
+            "deviceId2" to JsonPrimitive(deviceId2), "stbType" to JsonPrimitive(stbType),
+            "signature" to JsonPrimitive(signature),
         ))).toByteArray(Charsets.UTF_8)
 
     sealed interface Result {
@@ -64,10 +74,21 @@ class PortalSettings private constructor(
         MAC_BAD("The MAC address must be 12 hexadecimal digits, like 00:1A:79:12:34:56."),
         SERIAL_BAD("The serial number may only contain letters and digits."),
         DEVICE_ID_BAD("The device ID may only contain letters and digits."),
+        DEVICE_ID2_BAD("Device ID 2 may only contain letters and digits."),
+        STB_TYPE_BAD("STB model must be 2–24 letters, digits, hyphens or underscores (e.g. MAG254)."),
+        SIGNATURE_BAD("Signature may only contain letters and digits."),
     }
 
     companion object {
-        fun validate(portalUrl: String, mac: String, serial: String = "", deviceId: String = ""): Result {
+        fun validate(
+            portalUrl: String,
+            mac: String,
+            serial: String = "",
+            deviceId: String = "",
+            deviceId2: String = "",
+            stbType: String = "",
+            signature: String = "",
+        ): Result {
             val problems = mutableListOf<Problem>()
             val url = portalUrl.trim()
             var host: String? = null
@@ -86,10 +107,16 @@ class PortalSettings private constructor(
             if (mac.isBlank()) problems += Problem.MAC_EMPTY else if (normalizedMac == null) problems += Problem.MAC_BAD
             val sn = serial.trim()
             val did = deviceId.trim()
+            val did2 = deviceId2.trim()
+            val stb = stbType.trim()
+            val sig = signature.trim()
             if (sn.isNotEmpty() && !sn.all { it.isLetterOrDigit() }) problems += Problem.SERIAL_BAD
             if (did.isNotEmpty() && !did.all { it.isLetterOrDigit() }) problems += Problem.DEVICE_ID_BAD
+            if (did2.isNotEmpty() && !did2.all { it.isLetterOrDigit() }) problems += Problem.DEVICE_ID2_BAD
+            if (stb.isNotEmpty() && (stb.length !in 2..24 || !stb.all { it.isLetterOrDigit() || it == '-' || it == '_' })) problems += Problem.STB_TYPE_BAD
+            if (sig.isNotEmpty() && !sig.all { it.isLetterOrDigit() }) problems += Problem.SIGNATURE_BAD
             if (problems.isNotEmpty() || host == null || normalizedMac == null) return Result.Invalid(problems)
-            return Result.Valid(PortalSettings(url, normalizedMac, sn, did))
+            return Result.Valid(PortalSettings(url, normalizedMac, sn, did, did2, stb, sig))
         }
 
         /** Accepts "00:1a:79:..", "00-1A-79-..", or 12 digits without separators; returns AA:BB:CC:DD:EE:FF. */
@@ -106,7 +133,10 @@ class PortalSettings private constructor(
             val mac = (o?.get("mac") as? JsonPrimitive)?.contentOrNull
             val serial = (o?.get("serial") as? JsonPrimitive)?.contentOrNull
             val deviceId = (o?.get("deviceId") as? JsonPrimitive)?.contentOrNull
-            (validate(url ?: "", mac ?: "", serial ?: "", deviceId ?: "") as? Result.Valid)?.settings
+            val deviceId2 = (o?.get("deviceId2") as? JsonPrimitive)?.contentOrNull
+            val stbType = (o?.get("stbType") as? JsonPrimitive)?.contentOrNull
+            val signature = (o?.get("signature") as? JsonPrimitive)?.contentOrNull
+            (validate(url ?: "", mac ?: "", serial ?: "", deviceId ?: "", deviceId2 ?: "", stbType ?: "", signature ?: "") as? Result.Valid)?.settings
         } catch (_: Exception) {
             null
         }

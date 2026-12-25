@@ -271,7 +271,12 @@ class CompanionServer(
             CompanionMode.PORTAL -> {
                 val url = params["portalUrl"] ?: params["url"].orEmpty()
                 val mac = params["mac"].orEmpty()
-                when (val v = PortalSettings.validate(url, mac)) {
+                val serial = params["serial"].orEmpty()
+                val deviceId = params["deviceId"].orEmpty()
+                val deviceId2 = params["deviceId2"].orEmpty()
+                val stbType = params["stbType"].orEmpty()
+                val signature = params["signature"].orEmpty()
+                when (val v = PortalSettings.validate(url, mac, serial, deviceId, deviceId2, stbType, signature)) {
                     is PortalSettings.Result.Invalid -> {
                         respond(422, "Unprocessable Entity", v.problems.joinToString(" ") { it.message })
                     }
@@ -434,6 +439,19 @@ class CompanionServer(
                 <input id="portalUrl" name="portalUrl" type="url" required placeholder="http://portal.example.test/c/" autocomplete="off" autocapitalize="none" spellcheck="false" />
                 <label for="mac">Registered MAC Address</label>
                 <input id="mac" name="mac" type="text" required placeholder="00:1A:79:00:00:01" autocomplete="off" autocapitalize="characters" spellcheck="false" />
+                <label for="serial">Serial number (optional)</label>
+                <input id="serial" name="serial" type="text" placeholder="Only if required by your provider" autocomplete="off" autocapitalize="characters" spellcheck="false" />
+                <label for="deviceId">Device ID (optional)</label>
+                <input id="deviceId" name="deviceId" type="text" placeholder="Only if required by your provider" autocomplete="off" autocapitalize="characters" spellcheck="false" />
+                <details>
+                  <summary>Advanced identity (optional)</summary>
+                  <label for="deviceId2">Device ID 2</label>
+                  <input id="deviceId2" name="deviceId2" type="text" placeholder="Defaults to Device ID when blank" autocomplete="off" autocapitalize="characters" spellcheck="false" />
+                  <label for="stbType">STB model</label>
+                  <input id="stbType" name="stbType" type="text" placeholder="MAG250" autocomplete="off" autocapitalize="characters" spellcheck="false" />
+                  <label for="signature">Signature</label>
+                  <input id="signature" name="signature" type="text" placeholder="Only if required by your provider" autocomplete="off" autocapitalize="none" spellcheck="false" />
+                </details>
             """.trimIndent()
             CompanionMode.TMDB -> """
                 <label for="tmdbKey">TMDB API Key</label>
@@ -456,6 +474,8 @@ class CompanionServer(
                 label { display: block; font-size: 14px; margin: 14px 0 6px; color: #cbd5e1; }
                 input { width: 100%; box-sizing: border-box; padding: 12px; border-radius: 8px; border: 1px solid #334155; background: #0f1116; color: #f8fafc; font-size: 16px; }
                 button { width: 100%; margin-top: 20px; padding: 14px; border: 0; border-radius: 8px; background: #f97316; color: #0f1116; font-weight: 700; font-size: 16px; cursor: pointer; }
+                details { margin-top: 16px; padding: 10px 12px; border-radius: 8px; border: 1px solid #334155; background: #0f1116; }
+                summary { cursor: pointer; color: #cbd5e1; font-size: 14px; font-weight: 600; }
               </style>
             </head>
             <body>

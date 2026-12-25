@@ -415,7 +415,7 @@ private fun PosterRow(
 
 
 /** Which filter list is open. */
-enum class FilterPicker { TYPE, QUALITY, YEAR, AGE, LANGUAGE, GENRE, CATEGORY, RATING }
+enum class FilterPicker { SORT, TYPE, QUALITY, YEAR, AGE, LANGUAGE, GENRE, CATEGORY, RATING }
 
 private fun chipId(kind: FilterPicker) = "search-filter-${kind.name.lowercase()}"
 
@@ -444,6 +444,7 @@ private fun FilterBar(
     }
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.S1)) {
         Row(horizontalArrangement = Arrangement.spacedBy(Spacing.S1)) {
+            FilterChip(chipId(FilterPicker.SORT), "Sort: ${f.sort.label}", f.sort != io.github.ravindren_sm.openstream.data.SearchSort.RELEVANCE, memory) { onOpen(FilterPicker.SORT) }
             FilterChip(chipId(FilterPicker.TYPE), if (f.scope == io.github.ravindren_sm.openstream.data.SearchScope.ALL) "Type" else "Type: ${f.scope.label}", f.scope != io.github.ravindren_sm.openstream.data.SearchScope.ALL, memory) { onOpen(FilterPicker.TYPE) }
             FilterChip(chipId(FilterPicker.QUALITY), f.quality?.let { "Quality: $it" } ?: "Quality", f.quality != null, memory) { onOpen(FilterPicker.QUALITY) }
             FilterChip(chipId(FilterPicker.YEAR), f.yearFrom?.let { "From $it" } ?: "Year", f.yearFrom != null, memory) { onOpen(FilterPicker.YEAR) }
@@ -480,6 +481,13 @@ private fun FilterChip(id: String, label: String, active: Boolean, memory: Focus
 private fun FilterPickerHost(kind: FilterPicker, state: SearchState, memory: FocusMemory, isKids: Boolean, onChange: (SearchFilters) -> Unit, onClose: () -> Unit) {
     val f = state.filters
     when (kind) {
+        FilterPicker.SORT -> ChoicePicker(
+            "Sort results", io.github.ravindren_sm.openstream.data.SearchSort.entries.map { Choice(it.name, it.label) },
+            setOf(f.sort.name), multi = false,
+            note = "Best match balances title match, release year, language and rating.",
+            memory = memory, returnFocusId = chipId(kind),
+            onToggle = { id -> onChange(f.copy(sort = io.github.ravindren_sm.openstream.data.SearchSort.valueOf(id))) }, onClose = onClose,
+        )
         FilterPicker.TYPE -> {
             val scopes = if (isKids) {
                 io.github.ravindren_sm.openstream.data.SearchScope.entries.filter { it != io.github.ravindren_sm.openstream.data.SearchScope.LIVE }

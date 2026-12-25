@@ -16,11 +16,12 @@ sealed interface StreamLink {
 /** Turns a channel into a stream address with the portal's create_link, on the session thread. */
 class LivePlayback(private val session: PortalSession) {
 
-    /** Blocking: call off the main thread. */
-    fun resolve(channel: LiveChannel): StreamLink {
+    /** Blocking: call off the main thread. When [forceReauth] is true, refreshes the portal session before create_link. */
+    fun resolve(channel: LiveChannel, forceReauth: Boolean = false): StreamLink {
         val cmd = channel.cmd ?: return StreamLink.Failed(NO_ADDRESS)
         var url: String? = null
         val result = session.withSession { m ->
+            if (forceReauth) m.refreshSession()
             m.call { c -> val (r, u) = c.createLink(cmd); url = u; r }
         } ?: return StreamLink.Failed(LiveCatalog.NOT_CONNECTED)
         val link = url
