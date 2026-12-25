@@ -59,6 +59,7 @@ import io.github.ravindren_sm.openstream.ui.components.DefaultsNotice
 import io.github.ravindren_sm.openstream.ui.components.DefaultsNoticeState
 import io.github.ravindren_sm.openstream.ui.components.FocusVariant
 import io.github.ravindren_sm.openstream.ui.components.HEART
+import io.github.ravindren_sm.openstream.ui.components.OsHeartIcon
 import io.github.ravindren_sm.openstream.ui.components.NowNextBlock
 import io.github.ravindren_sm.openstream.ui.components.OsFocusable
 import io.github.ravindren_sm.openstream.ui.components.QualityBadge
@@ -627,7 +628,8 @@ private fun CustomGroupChannelList(
     onFocusChange: (LiveChannel, Boolean) -> Unit,
 ) {
     Row(Modifier.padding(bottom = Spacing.S1), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.S2)) {
-        Text("${group.name} · ${groups.size} channels", style = Tokens.Body, color = Tokens.TextSecondary)
+        Text(group.name, style = Tokens.Body, color = Tokens.TextPrimary)
+        Text("${groups.size} channels", style = Tokens.Body, color = Tokens.TextSecondary)
         if (miniPlayerActive && onFocusMiniPlayer != null) {
             OsFocusable(id = LIVE_MINI_PLAYER_ID, memory = memory, variant = FocusVariant.BUTTON, onSelect = onFocusMiniPlayer) { _ ->
                 Text(
@@ -850,7 +852,7 @@ private fun ChannelRow(
                                 .padding(horizontal = 8.dp),
                         )
                     }
-                    if (favorite) Text(HEART, style = Tokens.BodyLarge, color = Tokens.StatusError)
+                    if (favorite) OsHeartIcon(tint = Tokens.StatusError, size = 16.dp)
                 }
                 if (guide != null) NowNextBlockOrLine(channel, guide, nowSec)
             }
@@ -888,7 +890,7 @@ private fun ChannelPanel(
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.S1)) {
                         if (channel.number.isNotBlank()) Text(channel.number, style = Tokens.Mono, color = Tokens.AccentPrimary, maxLines = 1)
                         parsed.quality?.let { QualityBadge(it) }
-                        if (isFavorite(channel)) Text(HEART, style = Tokens.Body, color = Tokens.StatusError)
+                        if (isFavorite(channel)) OsHeartIcon(tint = Tokens.StatusError, size = 14.dp)
                     }
                     Text(parsed.display, style = Tokens.TitleMedium, color = Tokens.TextPrimary, maxLines = 2)
                 }

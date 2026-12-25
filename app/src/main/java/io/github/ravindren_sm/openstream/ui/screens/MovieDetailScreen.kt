@@ -1,5 +1,6 @@
 package io.github.ravindren_sm.openstream.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,6 +18,7 @@ import io.github.ravindren_sm.openstream.provider.VodItem
 import io.github.ravindren_sm.openstream.ui.components.FocusVariant
 import io.github.ravindren_sm.openstream.ui.components.HEART
 import io.github.ravindren_sm.openstream.ui.components.OsFocusable
+import io.github.ravindren_sm.openstream.ui.components.OsHeartIcon
 import io.github.ravindren_sm.openstream.ui.components.Poster
 import io.github.ravindren_sm.openstream.ui.focus.FocusMemory
 import io.github.ravindren_sm.openstream.ui.theme.Spacing
@@ -64,18 +66,24 @@ fun MovieDetailScreen(
             item.description?.let { Text(PortalText.decodeEntities(it), style = Tokens.Body, color = Tokens.TextPrimary, maxLines = 6) }
             item.director?.let { Text("Director: ${PortalText.decodeEntities(it)}", style = Tokens.Body, color = Tokens.TextSecondary, maxLines = 2) }
             item.actors?.let { Text("Cast: ${PortalText.decodeEntities(it)}", style = Tokens.Body, color = Tokens.TextSecondary, maxLines = 3) }
-            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.S3)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.S3), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 OsFocusable(id = DETAIL_PLAY_ID, memory = memory, variant = FocusVariant.BUTTON, onSelect = onPlay) { _ ->
-                    Text("Play", style = Tokens.TitleMedium, color = Tokens.TextPrimary,
-                        modifier = Modifier.padding(horizontal = Spacing.S4, vertical = Spacing.S2))
+                    Text("Play", style = Tokens.TitleMedium, color = Tokens.BgCanvas,
+                        modifier = Modifier.background(Tokens.AccentPrimary, androidx.compose.foundation.shape.RoundedCornerShape(io.github.ravindren_sm.openstream.ui.theme.Radii.Sm)).padding(horizontal = Spacing.S4, vertical = Spacing.S2))
                 }
                 if (onShowVersions != null) OsFocusable(id = DETAIL_VERSIONS_ID, memory = memory, variant = FocusVariant.BUTTON, onSelect = onShowVersions) { _ ->
                     Text("Versions ($versionCount)", style = Tokens.TitleMedium, color = Tokens.TextPrimary,
                         modifier = Modifier.padding(horizontal = Spacing.S4, vertical = Spacing.S2))
                 }
                 OsFocusable(id = DETAIL_FAVORITE_ID, memory = memory, variant = FocusVariant.BUTTON, onSelect = onToggleFavorite) { _ ->
-                    Text(if (favorite) "$HEART  In favorites" else "Add to favorites", style = Tokens.TitleMedium, color = if (favorite) Tokens.StatusError else Tokens.TextPrimary,
-                        modifier = Modifier.padding(horizontal = Spacing.S4, vertical = Spacing.S2))
+                    Row(
+                        modifier = Modifier.padding(horizontal = Spacing.S4, vertical = Spacing.S2),
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.S1),
+                    ) {
+                        if (favorite) OsHeartIcon(tint = Tokens.StatusError, size = 18.dp)
+                        Text(if (favorite) "In favorites" else "Add to favorites", style = Tokens.TitleMedium, color = if (favorite) Tokens.StatusError else Tokens.TextPrimary)
+                    }
                 }
             }
         }

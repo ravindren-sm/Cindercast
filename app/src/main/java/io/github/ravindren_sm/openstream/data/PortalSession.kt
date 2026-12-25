@@ -10,11 +10,72 @@ import io.github.ravindren_sm.openstream.provider.SessionManager
 import io.github.ravindren_sm.openstream.provider.StalkerClient
 import io.github.ravindren_sm.openstream.provider.StalkerIdentity
 import java.util.concurrent.Callable
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
-import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.Future
+import java.util.concurrent.PriorityBlockingQueue
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+
+/** Scheduling lane for [PortalSession] requests so user actions always jump ahead of background work. */
+enum class PortalPriority { INTERACTIVE, BACKGROUND }
+
+/**
+ * Single-threaded serial executor backed by a [PriorityBlockingQueue]: guarantees one request at a time
+ * while letting [PortalPriority.INTERACTIVE] tasks jump ahead of queued [PortalPriority.BACKGROUND] tasks.
+ */
+private class PrioritySerialExecutor {
+    private class Task(
+        val priority: PortalPriority,
+        val seq: Long,
+        val runBlock: () -> Unit,
+    ) : Comparable<Task> {
+        override fun compareTo(other: Task): Int {
+            val p = priority.ordinal.compareTo(other.priority.ordinal)
+            return if (p != 0) p else seq.compareTo(other.seq)
+        }
+    }
+
+    private val queue = PriorityBlockingQueue<Task>()
+    private val seq = AtomicLong(0L)
+    private val closed = AtomicBoolean(false)
+    private val worker = Thread({
+        while (!closed.get() || queue.isNotEmpty()) {
+            val task = try {
+                queue.take()
+            } catch (_: InterruptedException) {
+                if (closed.get()) break else continue
+            }
+            if (closed.get()) break
+            try { task.runBlock() } catch (_: Exception) { }
+        }
+    }, "portal-session").apply {
+        isDaemon = true
+        start()
+    }
+
+    fun execute(priority: PortalPriority, block: () -> Unit) {
+        if (closed.get()) throw RejectedExecutionException("portal-session shut down")
+        queue.put(Task(priority, seq.getAndIncrement(), block))
+    }
+
+    fun <T> submit(priority: PortalPriority, block: () -> T): Future<T> {
+        val future = CompletableFuture<T>()
+        execute(priority) {
+            try { future.complete(block()) } catch (t: Throwable) { future.completeExceptionally(t) }
+        }
+        return future
+    }
+
+    fun shutdownNow() {
+        closed.set(true)
+        queue.clear()
+        worker.interrupt()
+    }
+}
 
 /** What the app shows about the portal connection. Messages are fixed text: no addresses, MACs or tokens. */
 sealed interface SessionStatus {
@@ -39,39 +100,56 @@ sealed interface SessionStatus {
  */
 class PortalSession(
     private val newManager: (PortalSettings) -> SessionManager = { defaultManager(it, PortalTransport.interceptors) },
-    private val executor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "portal-session").apply { isDaemon = true } },
+    private val executor: ScheduledExecutorService? = null,
     private val intervalMillis: Long = SessionManager.WATCHDOG_INTERVAL_MILLIS,
 ) {
+    private val priorityExecutor: PrioritySerialExecutor? = if (executor == null) PrioritySerialExecutor() else null
+    private val timer: ScheduledExecutorService? = if (executor == null) {
+        Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "portal-watchdog-timer").apply { isDaemon = true } }
+    } else null
+
     var status: SessionStatus by mutableStateOf(SessionStatus.Idle)
         private set
 
-    // Touched only on [executor]'s thread.
+    // Touched only on the serial session thread.
     private var settings: PortalSettings? = null
     private var foreground = false
     private var manager: SessionManager? = null
     private var watchdog: Future<*>? = null
 
+    private fun runSerial(priority: PortalPriority = PortalPriority.INTERACTIVE, block: () -> Unit) {
+        try {
+            if (priorityExecutor != null) priorityExecutor.execute(priority, block)
+            else executor!!.execute(block)
+        } catch (_: RejectedExecutionException) { }
+    }
+
     /** Sets (or clears, with null) the portal to use. Replaces any session for a previous portal. */
-    fun configure(settings: PortalSettings?) = executor.execute {
+    fun configure(settings: PortalSettings?) = runSerial(PortalPriority.INTERACTIVE) {
         this.settings = settings
         restart()
     }
 
-    fun onForeground() = executor.execute { foreground = true; restart() }
+    fun onForeground() = runSerial(PortalPriority.INTERACTIVE) { foreground = true; restart() }
 
-    fun onBackground() = executor.execute { foreground = false; restart() }
+    fun onBackground() = runSerial(PortalPriority.INTERACTIVE) { foreground = false; restart() }
 
     /**
      * Runs [block] on the session thread, so catalog calls stay serialized with the keep-alive (the
      * portal expects one request at a time per device), and waits for the answer. Blocking: call off
      * the main thread. Returns null if the session is not connected, the block threw, or the wait ran out.
      */
-    fun <T : Any> withSession(timeoutMillis: Long = 30_000, block: (SessionManager) -> T): T? {
+    fun <T : Any> withSession(timeoutMillis: Long = 30_000, block: (SessionManager) -> T): T? =
+        withSession(PortalPriority.INTERACTIVE, timeoutMillis, block)
+
+    fun <T : Any> withSession(priority: PortalPriority, timeoutMillis: Long = 30_000, block: (SessionManager) -> T): T? {
         val task = try {
-            executor.submit(Callable<T?> {
+            val work = {
                 val m = manager
                 if (m != null && m.state == SessionManager.State.READY) block(m) else null
-            })
+            }
+            if (priorityExecutor != null) priorityExecutor.submit(priority, work)
+            else executor!!.submit(Callable<T?> { work() })
         } catch (_: RejectedExecutionException) {
             return null
         }
@@ -79,7 +157,12 @@ class PortalSession(
     }
 
     /** Stops the background thread for good (tests, process end). */
-    fun shutdown() { executor.shutdownNow() }
+    fun shutdown() {
+        watchdog?.cancel(false)
+        timer?.shutdownNow()
+        priorityExecutor?.shutdownNow()
+        executor?.shutdownNow()
+    }
 
     private fun restart() {
         watchdog?.cancel(false); watchdog = null
@@ -95,7 +178,14 @@ class PortalSession(
                 ?.takeIf { it >= 15 }
                 ?.let { (it * 700L).coerceIn(15_000L, intervalMillis) }
                 ?: intervalMillis
-            watchdog = executor.scheduleWithFixedDelay({ tick(m) }, effectiveIntervalMs, effectiveIntervalMs, TimeUnit.MILLISECONDS)
+            watchdog = if (timer != null) {
+                timer.scheduleWithFixedDelay(
+                    { runSerial(PortalPriority.BACKGROUND) { tick(m) } },
+                    effectiveIntervalMs, effectiveIntervalMs, TimeUnit.MILLISECONDS,
+                )
+            } else {
+                executor!!.scheduleWithFixedDelay({ tick(m) }, effectiveIntervalMs, effectiveIntervalMs, TimeUnit.MILLISECONDS)
+            }
         } else {
             status = SessionStatus.Failed(ConnectionTester.friendly(m.failure))
         }

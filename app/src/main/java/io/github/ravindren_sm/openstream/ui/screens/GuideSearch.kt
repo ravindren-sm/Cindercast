@@ -93,7 +93,7 @@ internal fun ProgrammeSearchLayer(
         Text("Search programmes", style = Tokens.TitleLarge, color = Tokens.TextPrimary)
         OsTextField(
             id = GUIDE_SEARCH_INPUT_ID, memory = memory, value = state.searchQuery, onValueChange = { state.searchQuery = it },
-            label = "Title or description", hint = "Back closes the keyboard; then Down reaches the results. Back again leaves the search.",
+            label = "Title or description", hint = "Search programme titles and descriptions",
             imeAction = ImeAction.Done, downId = if (hits.isNotEmpty()) guideSearchResultFocusId(0) else null,
         )
         val cached = loader.cachedGuides().size

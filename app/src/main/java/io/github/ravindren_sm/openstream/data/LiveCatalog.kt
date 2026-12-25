@@ -18,16 +18,35 @@ sealed interface CatalogResult<out T> {
  * (see [PortalSession.withSession]) and blocks, so call it off the main thread. Re-authentication
  * on an expired session is handled by the session manager, once per call.
  */
-class LiveCatalog(private val session: PortalSession) {
+class LiveCatalog(
+    private val session: PortalSession,
+    private val categoryStore: CategoryCacheStore? = null,
+    private val portalFp: String = "",
+    private val nowMillis: () -> Long = System::currentTimeMillis,
+) {
+    @Volatile private var cachedGenres: List<LiveGenre>? = null
 
     /** Genres, always starting with an "All channels" entry (id "*") even if the portal omits one. */
-    fun genres(): CatalogResult<List<LiveGenre>> {
+    fun genres(priority: PortalPriority = PortalPriority.INTERACTIVE): CatalogResult<List<LiveGenre>> {
+        cachedGenres?.let { return CatalogResult.Ok(it) }
+        if (categoryStore != null && portalFp.isNotEmpty()) {
+            categoryStore.loadLiveGenres(portalFp, nowMillis())?.let { cached ->
+                cachedGenres = cached
+                return CatalogResult.Ok(cached)
+            }
+        }
         var parsed: List<LiveGenre> = emptyList()
-        val result = session.withSession { m ->
+        val result = session.withSession(priority) { m ->
             m.call { c -> val (r, genres) = c.liveGenres(); parsed = genres; r }
         } ?: return CatalogResult.Failed(NOT_CONNECTED)
         if (!result.ok) return CatalogResult.Failed(NO_GENRES)
         val all = if (parsed.any { it.id == ALL_ID }) parsed else listOf(LiveGenre(ALL_ID, ALL_TITLE)) + parsed
+        if (all.isNotEmpty()) {
+            cachedGenres = all
+            if (categoryStore != null && portalFp.isNotEmpty()) {
+                runCatching { categoryStore?.saveLiveGenres(portalFp, all, nowMillis()) }
+            }
+        }
         return CatalogResult.Ok(all)
     }
 

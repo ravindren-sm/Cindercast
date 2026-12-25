@@ -301,12 +301,12 @@ private fun GamesPane(
         if (more > 0 && connected && allGenres.isNotEmpty()) withContext(Dispatchers.IO) { search.extend(allGenres) }
     }
     val updated = if (search.finishedAt > 0) "Updated ${dayAndTime(context, search.finishedAt / 1000, nowSec)}" else ""
-    val lastFull = if (search.finishedAt > 0) " · last full check ${dayAndTime(context, search.finishedAt / 1000, nowSec)}" else ""
     val status = when {
-        (search.stale(nowSec) || search.progressive) && !connected -> "Waiting for the portal connection…$lastFull"
-        search.stale(nowSec) || search.progressive -> "Looking for games in the guides: ${search.current.ifBlank { "…" }} · ${search.checked} of ${search.queued} channels$lastFull"
-        search.running -> "$updated · checking again in the background (${search.checked} of ${search.queued} channels)"
-        else -> "$updated · from the guides of ${if (search.extended) "the sports and network channels" else "the league groups, the US and Canadian networks, ESPN, Paramount+, Peacock, DAZN and Sky Sports"}"
+        (search.stale(nowSec) || search.progressive) && !connected -> "Waiting for portal connection…"
+        search.stale(nowSec) || search.progressive -> "Checking guides (${search.checked} of ${search.queued})"
+        search.running -> if (updated.isNotEmpty()) "$updated (refreshing ${search.checked} of ${search.queued})" else "Refreshing (${search.checked} of ${search.queued})"
+        updated.isNotEmpty() -> updated
+        else -> "Sports guide ready"
     }
     Text(status, style = Tokens.Body, color = Tokens.TextSecondary, maxLines = 2, modifier = Modifier.padding(bottom = Spacing.S1))
     val list = remember(search.listings, nowSec, league) { Leagues.forLeague(search.current(nowSec), league) }

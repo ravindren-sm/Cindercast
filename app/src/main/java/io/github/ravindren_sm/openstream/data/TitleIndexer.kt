@@ -73,8 +73,25 @@ class TitleIndexer(
     /** Forgets everything (the next [enable] starts over). */
     suspend fun clear() {
         pause(); dao.clearTitles(); dao.clearProgress()
-        prefs.edit().remove(KEY_COMPLETED_AT).remove(KEY_INCREMENTAL_AT).apply()
+        prefs.edit().remove(KEY_COMPLETED_AT).remove(KEY_INCREMENTAL_AT).remove(KEY_REFRESHED_CATS).apply()
         readyCategories = emptySet(); state = IndexerState.Off()
+    }
+
+    /**
+     * Retains the existing local index when the portal host has not changed (e.g. re-saving settings or restoring a backup).
+     * Clears only when switching to a genuinely different portal host.
+     */
+    suspend fun onPortalChanged(portalUrl: String) {
+        val fp = portalFingerprint(portalUrl)
+        if (fp.isEmpty()) return
+        val saved = prefs.getString(KEY_PORTAL_FP, null)
+        when {
+            saved == null -> prefs.edit().putString(KEY_PORTAL_FP, fp).apply()
+            saved != fp -> {
+                clear()
+                prefs.edit().putString(KEY_PORTAL_FP, fp).apply()
+            }
+        }
     }
 
     /** Reads the stored counts into [state] (and derived [status]; cheap; call when the screen opens). */
@@ -115,7 +132,7 @@ class TitleIndexer(
                     if (!enabled) return totalNew
                     delay(2_000)
                 }
-                when (val r = catalog.titles(cat.id, page)) {
+                when (val r = catalog.titles(cat.id, page, priority = PortalPriority.BACKGROUND, writeThrough = false)) {
                     is CatalogResult.Ok -> {
                         failures = 0
                         val items = r.value.items
@@ -138,7 +155,109 @@ class TitleIndexer(
             }
         }
         if (enabled) {
+            if (totalNew >= 25) runCatching { dao.optimizeFts() }
             prefs.edit().putLong(KEY_INCREMENTAL_AT, nowMillis()).apply()
+            refreshStatus()
+            if (totalNew > 0) onNewTitles(totalNew)
+        }
+        return totalNew
+    }
+
+    /**
+     * Non-destructive 7-day full refresh: keeps [readyCategories] and [KEY_COMPLETED_AT] intact while refreshing categories
+     * in the background. For each category, fetches page 1 first and skips pages 2..N when `totalItems` matches the stored
+     * count and every page-1 title is already indexed.
+     */
+    internal suspend fun runBackgroundFullRefresh(canWork: () -> Boolean, categories: List<VodCategory>): Int {
+        var totalNew = 0
+        var failures = 0
+        val doneCats = prefs.getStringSet(KEY_REFRESHED_CATS, emptySet()).orEmpty().toMutableSet()
+        for (cat in categories) {
+            if (cat.id in doneCats) continue
+            if (!enabled) return totalNew
+            while (!canWork()) {
+                if (!enabled) return totalNew
+                delay(2_000)
+            }
+            val firstRes = catalog.titles(cat.id, 1, priority = PortalPriority.BACKGROUND, writeThrough = false)
+            when (firstRes) {
+                is CatalogResult.Failed -> {
+                    if (++failures >= MAX_FAILURES) return totalNew
+                    delay(5_000)
+                    continue
+                }
+                is CatalogResult.Ok -> {
+                    failures = 0
+                    val page1 = firstRes.value
+                    val existingIds = dao.idsInCategory(cat.id).toHashSet()
+                    val seen = HashSet<String>()
+                    var newInCat = 0
+                    val pageSize = page1.pageSize.coerceAtLeast(1)
+                    if (page1.items.isNotEmpty()) {
+                        dao.putTitles(page1.items.mapIndexed { i, item -> entityOf(it = item, categoryId = cat.id, ord = i) })
+                        for (item in page1.items) {
+                            seen += item.id
+                            if (item.id !in existingIds) newInCat++
+                        }
+                    }
+                    val unchanged = page1.totalItems == existingIds.size && newInCat == 0
+                    if (!unchanged) {
+                        val pages = pageCount(page1.totalItems, pageSize)
+                        var completeCat = true
+                        for (page in 2..pages) {
+                            if (!enabled) return totalNew
+                            while (!canWork()) {
+                                if (!enabled) return totalNew
+                                delay(2_000)
+                            }
+                            when (val pr = catalog.titles(cat.id, page, priority = PortalPriority.BACKGROUND, writeThrough = false)) {
+                                is CatalogResult.Ok -> {
+                                    failures = 0
+                                    val items = pr.value.items
+                                    if (items.isEmpty()) break
+                                    val base = (page - 1) * pr.value.pageSize.coerceAtLeast(1)
+                                    dao.putTitles(items.mapIndexed { i, item -> entityOf(it = item, categoryId = cat.id, ord = base + i) })
+                                    for (item in items) {
+                                        seen += item.id
+                                        if (item.id !in existingIds) newInCat++
+                                    }
+                                }
+                                is CatalogResult.Failed -> {
+                                    completeCat = false
+                                    if (++failures >= MAX_FAILURES) return totalNew
+                                    delay(5_000)
+                                    break
+                                }
+                            }
+                            if (pauseBetweenMillis > 0) delay(pauseBetweenMillis)
+                        }
+                        if (!completeCat) continue
+                        val stale = existingIds.filter { it !in seen }
+                        stale.chunked(PRUNE_CHUNK_SIZE).forEach { chunk ->
+                            dao.deleteIdsInCategory(cat.id, chunk)
+                        }
+                        dao.putProgress(IndexProgressEntity(cat.id, pages + 1, page1.totalItems, true))
+                    }
+                    totalNew += newInCat
+                    doneCats += cat.id
+                    prefs.edit().putStringSet(KEY_REFRESHED_CATS, HashSet(doneCats)).apply()
+                    refreshStatus()
+                }
+            }
+            if (pauseBetweenMillis > 0) delay(pauseBetweenMillis)
+        }
+        if (enabled && categories.all { it.id in doneCats }) {
+            val activeCats = categories.mapTo(HashSet()) { it.id }
+            for (catId in dao.indexedCategoryIds()) {
+                if (catId !in activeCats) dao.deleteCategory(catId)
+            }
+            runCatching { dao.optimizeFts() }
+            val now = nowMillis()
+            prefs.edit()
+                .putLong(KEY_COMPLETED_AT, now)
+                .putLong(KEY_INCREMENTAL_AT, now)
+                .remove(KEY_REFRESHED_CATS)
+                .apply()
             refreshStatus()
             if (totalNew > 0) onNewTitles(totalNew)
         }
@@ -151,35 +270,48 @@ class TitleIndexer(
      */
     suspend fun run(canWork: () -> Boolean) {
         var failures = 0
+        var backoffStreak = 0
         val seenByCategory = HashMap<String, MutableSet<String>>()
         var passAddedNew = false
         ensureCurrentVersion()
+        suspend fun sleepBackoff(message: String) {
+            backoffStreak++
+            failures = 0
+            refreshStatus("Waiting to retry ($message)")
+            var remaining = backoffDelayMillis(backoffStreak)
+            while (enabled && remaining > 0L) {
+                val step = minOf(2_000L, remaining)
+                delay(step)
+                remaining -= step
+            }
+        }
         while (enabled) {
             if (!canWork()) { delay(2_000); continue }
             if (knownCategories.isEmpty()) {
-                when (val r = catalog.allCategories()) {
-                    is CatalogResult.Ok -> knownCategories = r.value.filterNot { CategoryRules.isAdult(it.title) }
-                    is CatalogResult.Failed -> { if (++failures >= MAX_FAILURES) { pause(); refreshStatus("Indexing stopped: ${r.message}"); return }; delay(5_000); continue }
+                when (val r = catalog.allCategories(priority = PortalPriority.BACKGROUND)) {
+                    is CatalogResult.Ok -> { backoffStreak = 0; knownCategories = r.value.filterNot { CategoryRules.isAdult(it.title) } }
+                    is CatalogResult.Failed -> {
+                        if (++failures >= MAX_FAILURES) { sleepBackoff(r.message); continue }
+                        delay(5_000); continue
+                    }
                 }
             }
-            var progress = dao.progress().associateBy { it.categoryId }
+            val progress = dao.progress().associateBy { it.categoryId }
             val finishedAt = prefs.getLong(KEY_COMPLETED_AT, 0)
             if (finishedAt > 0) {
                 val now = nowMillis()
-                if (now - finishedAt < REFRESH_MILLIS) {
-                    val lastInc = prefs.getLong(KEY_INCREMENTAL_AT, finishedAt)
-                    if (now - lastInc >= INCREMENTAL_REFRESH_MILLIS) {
-                        runIncrementalRefresh(canWork, knownCategories)
-                        delay(60_000)
-                        continue
-                    }
-                    refreshStatus(); delay(60_000); continue
+                if (now - finishedAt >= REFRESH_MILLIS) {
+                    runBackgroundFullRefresh(canWork, knownCategories)
+                    delay(60_000)
+                    continue
                 }
-                dao.clearProgress()
-                prefs.edit().remove(KEY_COMPLETED_AT).apply()
-                progress = emptyMap()   // time for a full refresh pass
-                seenByCategory.clear()
-                passAddedNew = false
+                val lastInc = prefs.getLong(KEY_INCREMENTAL_AT, finishedAt)
+                if (now - lastInc >= INCREMENTAL_REFRESH_MILLIS) {
+                    runIncrementalRefresh(canWork, knownCategories)
+                    delay(60_000)
+                    continue
+                }
+                refreshStatus(); delay(60_000); continue
             }
             val next = knownCategories.firstOrNull { progress[it.id]?.done != true }
             if (next == null) {
@@ -187,6 +319,7 @@ class TitleIndexer(
                 for (catId in dao.indexedCategoryIds()) {
                     if (catId !in activeCats) dao.deleteCategory(catId)
                 }
+                runCatching { dao.optimizeFts() }
                 val now = nowMillis()
                 prefs.edit().putLong(KEY_COMPLETED_AT, now).putLong(KEY_INCREMENTAL_AT, now).apply()
                 refreshStatus()
@@ -198,9 +331,10 @@ class TitleIndexer(
             }
             val page = progress[next.id]?.nextPage ?: 1
             if (page == 1) seenByCategory[next.id] = HashSet()
-            when (val r = catalog.titles(next.id, page)) {
+            when (val r = catalog.titles(next.id, page, priority = PortalPriority.BACKGROUND, writeThrough = false)) {
                 is CatalogResult.Ok -> {
                     failures = 0
+                    backoffStreak = 0
                     val items = r.value.items
                     val base = (page - 1) * r.value.pageSize.coerceAtLeast(1)
                     if (items.isNotEmpty()) {
@@ -223,7 +357,7 @@ class TitleIndexer(
                     refreshStatus()
                 }
                 is CatalogResult.Failed -> {
-                    if (++failures >= MAX_FAILURES) { pause(); refreshStatus("Indexing stopped: ${r.message}"); return }
+                    if (++failures >= MAX_FAILURES) { sleepBackoff(r.message); continue }
                     delay(5_000); continue
                 }
             }
@@ -236,6 +370,8 @@ class TitleIndexer(
         const val KEY_ENABLED = "index_enabled"
         const val KEY_COMPLETED_AT = "index_completed_at"
         const val KEY_INCREMENTAL_AT = "index_incremental_at"
+        const val KEY_REFRESHED_CATS = "index_refreshed_cats"
+        const val KEY_PORTAL_FP = "index_portal_fp"
         const val KEY_VERSION = "index_version"
         /** 2: rows carry ratings and the portal's order. */
         const val INDEX_VERSION = 2
@@ -244,6 +380,29 @@ class TitleIndexer(
         const val INCREMENTAL_MAX_PAGES = 3
         private const val PRUNE_CHUNK_SIZE = 500
         const val MAX_FAILURES = 5
+
+        /** Exponential backoff delay for auto-resume after repeated transient failures: 1 min → 5 min → 15 min cap. */
+        internal fun backoffDelayMillis(streak: Int): Long = when {
+            streak <= 1 -> 60_000L
+            streak == 2 -> 300_000L
+            else -> 900_000L
+        }
+
+        /** SHA-256 hex fingerprint of the normalized portal `scheme://authority` (never stores the raw URL). */
+        fun portalFingerprint(portalUrl: String): String {
+            val trimmed = portalUrl.trim()
+            if (trimmed.isEmpty()) return ""
+            val origin = try {
+                val uri = java.net.URI(trimmed)
+                val scheme = uri.scheme?.lowercase() ?: return ""
+                val authority = uri.rawAuthority?.lowercase()?.takeIf { it.isNotBlank() } ?: return ""
+                "$scheme://$authority"
+            } catch (_: Exception) {
+                return ""
+            }
+            val digest = java.security.MessageDigest.getInstance("SHA-256").digest(origin.toByteArray(Charsets.UTF_8))
+            return digest.joinToString("") { "%02x".format(it) }
+        }
 
         fun pageCount(totalItems: Int, pageSize: Int): Int = if (totalItems <= 0 || pageSize <= 0) 0 else (totalItems + pageSize - 1) / pageSize
 

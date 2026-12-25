@@ -38,10 +38,39 @@ class GuideLoader(
     private val nowMillis: () -> Long = System::currentTimeMillis,
     private val maxGuideEntries: Int = MAX_GUIDE_ENTRIES,
     private val maxArchiveEntries: Int = MAX_ARCHIVE_ENTRIES,
+    private val guideStore: GuideCacheStore? = null,
+    private val portalFp: String = "",
 ) {
     private class Entry(val channel: LiveChannel, val programmes: List<EpgProgramme>?, val at: Long)
     private val cache = ConcurrentHashMap<String, Entry>()
     private val archiveCache = ConcurrentHashMap<String, Entry>()
+    private val lastPersistMs = java.util.concurrent.atomic.AtomicLong(0L)
+
+    /** Populates [cache] from the persisted snapshot without overwriting fresher in-memory entries. */
+    fun warmFromDisk() {
+        val store = guideStore ?: return
+        if (portalFp.isEmpty()) return
+        val now = nowMillis()
+        val loaded = store.load(portalFp, now)
+        for ((id, pair) in loaded) {
+            cache.putIfAbsent(id, Entry(pair.first, pair.second, now))
+        }
+    }
+
+    private fun persistSnapshotThrottled() {
+        val store = guideStore ?: return
+        if (portalFp.isEmpty()) return
+        val now = nowMillis()
+        val prev = lastPersistMs.get()
+        if (now - prev < PERSIST_THROTTLE_MS || !lastPersistMs.compareAndSet(prev, now)) return
+        val snapshot = cache.values
+            .filter { !it.programmes.isNullOrEmpty() }
+            .sortedByDescending { it.at }
+            .map { it.channel to it.programmes!! }
+        if (snapshot.isNotEmpty()) {
+            runCatching { store.save(portalFp, snapshot, now) }
+        }
+    }
 
     /** Keeps the screens' background loads to one request at a time (see [loadQueued]). */
     private val gate = Mutex()
@@ -78,14 +107,15 @@ class GuideLoader(
     }
 
     /** Cached programmes if fresh, else asked for. Null when the portal could not be asked (not connected or an error): worth trying later. */
-    fun load(channel: LiveChannel): List<EpgProgramme>? {
+    fun load(channel: LiveChannel, priority: PortalPriority = PortalPriority.INTERACTIVE): List<EpgProgramme>? {
         cache[channel.id]?.let { if (nowMillis() - it.at < ttlMillis) return it.programmes }
         var parsed: List<EpgProgramme>? = null
-        val result = session.withSession { m -> m.call { c -> val (r, p) = c.epgProgrammes(channel.id, PROGRAMMES); parsed = p; r } } ?: return null
+        val result = session.withSession(priority) { m -> m.call { c -> val (r, p) = c.epgProgrammes(channel.id, PROGRAMMES); parsed = p; r } } ?: return null
         if (!result.ok) return null
         val list = parsed.orEmpty()
         cache[channel.id] = Entry(channel, list, nowMillis())
         evictIfNeeded(cache, maxGuideEntries)
+        if (list.isNotEmpty()) persistSnapshotThrottled()
         return list
     }
 
@@ -170,6 +200,7 @@ class GuideLoader(
         const val MAX_GUIDE_ENTRIES = 400
         const val MAX_ARCHIVE_ENTRIES = 80
         private const val MAX_ARCHIVE_PAGES = 6
+        private const val PERSIST_THROTTLE_MS = 30_000L
 
         private fun archiveKey(channelId: String, date: String) = "$channelId:$date"
 

@@ -135,7 +135,7 @@ class HouseholdKidsUiTest {
 
         assertTrue(openedAllowlist)
         rule.onNodeWithText("Allowed categories for Kid").assertIsDisplayed()
-        rule.onNodeWithText("✓  Kids Animation").assertIsDisplayed()
+        rule.onNodeWithText("Kids Animation").assertIsDisplayed()
     }
 
     @Test

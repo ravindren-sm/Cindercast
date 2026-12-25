@@ -48,6 +48,7 @@ import io.github.ravindren_sm.openstream.provider.PortalText
 import io.github.ravindren_sm.openstream.provider.VodItem
 import io.github.ravindren_sm.openstream.ui.components.FocusVariant
 import io.github.ravindren_sm.openstream.ui.components.HEART
+import io.github.ravindren_sm.openstream.ui.components.OsHeartIcon
 import io.github.ravindren_sm.openstream.ui.components.OsFocusable
 import io.github.ravindren_sm.openstream.ui.components.Poster
 import io.github.ravindren_sm.openstream.ui.components.onMenuKey
@@ -319,8 +320,8 @@ fun ShowDetailScreen(
                         if (state.episodes.items.isEmpty()) actionState = EpisodeActionState.Notice("Episodes are still loading.")
                         else scope.launch { withContext(Dispatchers.IO) { state.firstEpisode() }?.let { playEpisode(0, it, SHOW_PLAY_ID) } }
                     }) { _ ->
-                        Text("Play", style = Tokens.TitleMedium, color = Tokens.TextPrimary,
-                            modifier = Modifier.padding(horizontal = Spacing.S3, vertical = Spacing.S1))
+                        Text("Play", style = Tokens.TitleMedium, color = Tokens.BgCanvas,
+                            modifier = Modifier.background(Tokens.AccentPrimary, RoundedCornerShape(io.github.ravindren_sm.openstream.ui.theme.Radii.Sm)).padding(horizontal = Spacing.S3, vertical = Spacing.S1))
                     }
                     if (showResumeOrNext) {
                         OsFocusable(id = SHOW_RESUME_ID, memory = memory, variant = FocusVariant.BUTTON, onSelect = {
@@ -354,8 +355,14 @@ fun ShowDetailScreen(
                             modifier = Modifier.padding(horizontal = Spacing.S3, vertical = Spacing.S1))
                     }
                     OsFocusable(id = SHOW_FAVORITE_ID, memory = memory, variant = FocusVariant.BUTTON, onSelect = onToggleFavorite) { _ ->
-                        Text(if (favorite) "$HEART  In favorites" else "Add to favorites", style = Tokens.TitleMedium, color = if (favorite) Tokens.StatusError else Tokens.TextPrimary,
-                            modifier = Modifier.padding(horizontal = Spacing.S3, vertical = Spacing.S1))
+                        Row(
+                            modifier = Modifier.padding(horizontal = Spacing.S3, vertical = Spacing.S1),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(Spacing.S1),
+                        ) {
+                            if (favorite) OsHeartIcon(tint = Tokens.StatusError, size = 18.dp)
+                            Text(if (favorite) "In favorites" else "Add to favorites", style = Tokens.TitleMedium, color = if (favorite) Tokens.StatusError else Tokens.TextPrimary)
+                        }
                     }
                     when (val a = actionState) {
                         EpisodeActionState.LoadingFiles -> Text("Loading…", style = Tokens.Body, color = Tokens.TextSecondary)

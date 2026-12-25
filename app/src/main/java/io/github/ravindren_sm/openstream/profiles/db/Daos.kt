@@ -140,6 +140,9 @@ interface CatalogIndexDao {
     @Query("DELETE FROM catalog_titles WHERE categoryId = :categoryId")
     suspend fun deleteCategory(categoryId: String)
 
+    @Query("INSERT INTO catalog_titles_fts(catalog_titles_fts) VALUES('optimize')")
+    suspend fun optimizeFts()
+
     /** The names after row [after], in row order: the whole index is read in portions of [limit] (see SmartSearch.similar). */
     @Query("SELECT rowid AS rowNumber, nameKey FROM catalog_titles WHERE rowid > :after ORDER BY rowid LIMIT :limit")
     suspend fun namesAfter(after: Long, limit: Int): List<IndexedName>

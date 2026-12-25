@@ -62,6 +62,7 @@ import io.github.ravindren_sm.openstream.ui.components.DefaultsNotice
 import io.github.ravindren_sm.openstream.ui.components.DefaultsNoticeState
 import io.github.ravindren_sm.openstream.ui.components.FocusVariant
 import io.github.ravindren_sm.openstream.ui.components.HEART
+import io.github.ravindren_sm.openstream.ui.components.OsHeartIcon
 import io.github.ravindren_sm.openstream.ui.components.OsFocusable
 import io.github.ravindren_sm.openstream.ui.components.onMenuKey
 import io.github.ravindren_sm.openstream.ui.components.Poster
@@ -510,7 +511,7 @@ internal fun TitleCard(
             Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f)) {
                 Poster(PosterUrl.resolve(item.posterUri, portalUrl), Modifier.fillMaxSize(), targetWidthPx = 300)
                 item.shownRating?.let { RatingBadge(it, Modifier.align(Alignment.TopEnd).padding(Spacing.S1)) }
-                if (favorite) Text("$HEART", style = Tokens.BodyLarge, color = Tokens.StatusError, modifier = Modifier.align(Alignment.TopStart).padding(Spacing.S1))
+                if (favorite) OsHeartIcon(tint = Tokens.StatusError, size = 18.dp, modifier = Modifier.align(Alignment.TopStart).padding(Spacing.S1))
             }
             Text(
                 PortalText.decodeEntities(item.name), style = Tokens.Body, color = Tokens.TextPrimary, maxLines = 2,

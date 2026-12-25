@@ -180,7 +180,7 @@ fun SetupScreen(
                 notice?.let { Text(it, style = MaterialTheme.typography.bodyLarge, color = Tokens.StatusError) }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(Spacing.S3)) {
-                OsButton("setup-start", memory, "Configure portal", onSelect = { step = SetupStep.PORTAL })
+                OsButton("setup-start", memory, "Configure portal", onSelect = { step = SetupStep.PORTAL }, primary = true)
                 OsButton("setup-skip", memory, "Skip for now", onSelect = onSkip)
             }
         } else {
@@ -296,13 +296,14 @@ fun SetupScreen(
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(Spacing.S3)) {
-                    OsButton("setup-test", memory, "Test connection", enabled = test != TestResult.Testing, onSelect = {
+                    val verified = test is TestResult.Success
+                    OsButton("setup-test", memory, "Test connection", enabled = test != TestResult.Testing, primary = !verified, onSelect = {
                         showProblems = true
                         val valid = validation as? PortalSettings.Result.Valid ?: return@OsButton
                         test = TestResult.Testing
                         scope.launch { test = withContext(Dispatchers.IO) { verifyPortal(valid.settings) } }
                     })
-                    OsButton("setup-save", memory, "Save and continue", enabled = test is TestResult.Success, onSelect = {
+                    OsButton("setup-save", memory, "Save and continue", enabled = verified, primary = verified, onSelect = {
                         val valid = validation as? PortalSettings.Result.Valid ?: return@OsButton
                         try { store.save(valid.settings); companionServer?.stop(); onSaved(valid.settings) }
                         catch (_: IOException) { saveError = "Could not save the settings on this device." }

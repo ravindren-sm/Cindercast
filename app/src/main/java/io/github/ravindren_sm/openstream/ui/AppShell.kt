@@ -285,9 +285,23 @@ fun AppShell(
         stack = stack.navigate(Route.VOD_PLAYER, params, currentFocusId = returnFocusId)
     }
     // TV Guide: which channels it lists, and the per-channel guide cache.
-    val liveCatalog = remember(portalEpoch) { LiveCatalog(session) }
-    val guideLoader = remember(portalEpoch) { GuideLoader(session) }
     val appContextForFiles = LocalContext.current.applicationContext
+    val effectiveTagBox = remember(tagKeyBox) { tagKeyBox ?: io.github.ravindren_sm.openstream.data.AndroidKeystoreKey.box() }
+    val categoryCacheStore = remember(effectiveTagBox) {
+        io.github.ravindren_sm.openstream.data.CategoryCacheStore(java.io.File(appContextForFiles.filesDir, "categories-cache.sealed"), effectiveTagBox)
+    }
+    val guideCacheStore = remember(effectiveTagBox) {
+        io.github.ravindren_sm.openstream.data.GuideCacheStore(java.io.File(appContextForFiles.filesDir, "guide-cache.sealed"), effectiveTagBox)
+    }
+    var portalUrl by remember { mutableStateOf((loaded as? SettingsStore.Loaded.Found)?.settings?.portalUrl.orEmpty()) }
+    val portalFp = remember(portalUrl) { TitleIndexer.portalFingerprint(portalUrl) }
+    val liveCatalog = remember(portalEpoch, portalFp, categoryCacheStore) {
+        LiveCatalog(session, categoryStore = categoryCacheStore, portalFp = portalFp)
+    }
+    val guideLoader = remember(portalEpoch, portalFp, guideCacheStore) {
+        GuideLoader(session, guideStore = guideCacheStore, portalFp = portalFp)
+    }
+    LaunchedEffect(guideLoader) { withContext(Dispatchers.IO) { guideLoader.warmFromDisk() } }
     // Game listings are kept in the app's private storage so Sports shows them at once after a restart.
     val gamesFile = remember { java.io.File(appContextForFiles.filesDir, "sports-listings.json") }
     val sportsState = remember(portalEpoch) {
@@ -298,8 +312,26 @@ fun AppShell(
     val guideState = remember(portalEpoch) { GuideState() }
     // Movies and Shows get the same treatment, plus the portal address (poster paths are relative to it) and
     // the resume positions, which live on the device.
-    var portalUrl by remember { mutableStateOf((loaded as? SettingsStore.Loaded.Found)?.settings?.portalUrl.orEmpty()) }
-    val vodCatalog = remember(portalEpoch) { VodCatalog(session) }
+    val appContext = LocalContext.current
+    val effectiveDb = remember(db) { db ?: OpenStreamDb.get(appContext) }
+    val vodWriteScope = rememberCoroutineScope()
+    var vodCatalogRef: VodCatalog? = null
+    val vodCatalog = remember(portalEpoch, portalFp, categoryCacheStore, effectiveDb) {
+        VodCatalog(
+            session = session,
+            categoryStore = categoryCacheStore,
+            portalFp = portalFp,
+            onTitlesFetched = { categoryId, page, pageSize, items ->
+                val catTitle = vodCatalogRef?.allCategories()?.let { (it as? CatalogResult.Ok)?.value?.firstOrNull { c -> c.id == categoryId }?.title }
+                if (catTitle != null && !CategoryRules.isAdult(catTitle)) {
+                    val base = (page - 1) * pageSize.coerceAtLeast(1)
+                    val rows = items.mapIndexed { i, it -> TitleIndexer.entityOf(it, categoryId, base + i) }
+                    vodWriteScope.launch(Dispatchers.IO) { runCatching { effectiveDb.catalogIndex().putTitles(rows) } }
+                }
+            },
+        )
+    }
+    vodCatalogRef = vodCatalog
     val viewsContext = LocalContext.current.applicationContext
     val browseViews = remember { io.github.ravindren_sm.openstream.ui.screens.BrowseViewStore(viewsContext.getSharedPreferences("browse", android.content.Context.MODE_PRIVATE)) }
     val moviesState = remember(portalEpoch) { VodBrowseState(vodCatalog, VodKind.MOVIES).also { it.viewStore = browseViews } }
@@ -307,8 +339,6 @@ fun AppShell(
     val vodPlayback = remember(portalEpoch) { VodPlayback(session) }
     // The show page being viewed (seasons, loaded episodes, scroll), kept while an episode plays.
     var showDetail: ShowDetailState? by remember(portalEpoch) { mutableStateOf(null) }
-    val appContext = LocalContext.current
-    val effectiveDb = remember(db) { db ?: OpenStreamDb.get(appContext) }
     val trackPrefs = remember { TrackPreferencesStore(appContext.getSharedPreferences("player_prefs", android.content.Context.MODE_PRIVATE)) }
     val effectiveBackupStorage = remember(backupStorage) { backupStorage ?: BackupStorage(appContext) }
     // The person watching. Until the profile picker exists there is one default profile ("Family"), made on first
@@ -426,15 +456,24 @@ fun AppShell(
     }
 
     // Search: the box text and the last outcome live here so they survive opening a result and coming back.
-    val searchCatalog = remember(portalEpoch) { SearchCatalog(session) }
+    val tagPrefs = remember { appContext.getSharedPreferences("search", android.content.Context.MODE_PRIVATE) }
+    val channelCacheStore = remember(effectiveTagBox) {
+        io.github.ravindren_sm.openstream.data.ChannelCacheStore(java.io.File(appContext.filesDir, "channels-cache.sealed"), effectiveTagBox)
+    }
+    val activityGate = remember { io.github.ravindren_sm.openstream.data.PortalActivityGate() }
+    val searchCatalog = remember(portalEpoch, portalUrl, channelCacheStore) {
+        SearchCatalog(
+            session,
+            channelStore = channelCacheStore,
+            portalFp = TitleIndexer.portalFingerprint(portalUrl),
+        )
+    }
     val searchState = remember(portalEpoch) { SearchState() }
     // The profile's content filter (rating floor), kept per profile on the device.
     val policyStore = remember { ContentPolicyStore(appContext.getSharedPreferences("search", android.content.Context.MODE_PRIVATE)) }
     var contentPolicy by remember { mutableStateOf(ContentPolicy()) }
     LaunchedEffect(profileId) { if (profileId > 0L) contentPolicy = policyStore.load(profileId) }
     // Optional online tags (themoviedb.org): the viewer's own key, sealed on the device; a background crawl that fills in age certifications.
-    val tagPrefs = remember { appContext.getSharedPreferences("search", android.content.Context.MODE_PRIVATE) }
-    val effectiveTagBox = remember(tagKeyBox) { tagKeyBox ?: io.github.ravindren_sm.openstream.data.AndroidKeystoreKey.box() }
     val tagKeyStore = remember(effectiveTagBox) { TmdbKeyStore(java.io.File(appContext.filesDir, "tag-key.bin"), effectiveTagBox) }
     var tagKey by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) { tagKey = withContext(Dispatchers.IO) { tagKeyStore.load() } }
@@ -636,8 +675,8 @@ fun AppShell(
                             if (catIds != null && catIds.isEmpty()) emptyList()
                             else {
                                 val kind = when (lf.scope) {
-                                    io.github.ravindren_sm.openstream.data.SearchScope.MOVIES -> "MOVIES"
-                                    io.github.ravindren_sm.openstream.data.SearchScope.SHOWS -> "SHOWS"
+                                    io.github.ravindren_sm.openstream.data.SearchScope.MOVIES -> "MOVIE"
+                                    io.github.ravindren_sm.openstream.data.SearchScope.SHOWS -> "SHOW"
                                     else -> null
                                 }
                                 kotlinx.coroutines.runBlocking {
@@ -660,7 +699,12 @@ fun AppShell(
             val described = intent?.takeIf { it.describes }?.let { smartSearch.described(it, searchState.categories, effectivePolicy, searchState.filters.isActive) }
             if (described != null) CatalogResult.Ok(described)
             else {
-                val plain = searchCatalog.search(q, searchState.filters, searchState.categories, effectivePolicy, personal, tagEnricher::enrich, programs, localVodLookup = localLookup)
+                val plain = searchCatalog.search(
+                    q, searchState.filters, searchState.categories, effectivePolicy, personal,
+                    tagEnricher::enrich, programs,
+                    localVodLookup = localLookup,
+                    trustEmptyLocal = searchState.index.complete,
+                )
                 val found = (plain as? CatalogResult.Ok)?.value
                 // "frozen in hindi": nothing has that name, so look for the name alone, in that language.
                 val hinted = if (intent != null && !intent.describes && found != null && found.movies.isEmpty() && found.shows.isEmpty()) {
@@ -670,7 +714,12 @@ fun AppShell(
                         io.github.ravindren_sm.openstream.data.SavedKind.BOTH -> io.github.ravindren_sm.openstream.data.SearchScope.ALL
                     }
                     val f = io.github.ravindren_sm.openstream.data.SearchFilters(languages = intent.languages, scope = scope)
-                    (searchCatalog.search(intent.rest, f, searchState.categories, effectivePolicy, personal, tagEnricher::enrich, programs, localVodLookup = localLookup) as? CatalogResult.Ok)?.value
+                    (searchCatalog.search(
+                        intent.rest, f, searchState.categories, effectivePolicy, personal,
+                        tagEnricher::enrich, programs,
+                        localVodLookup = localLookup,
+                        trustEmptyLocal = searchState.index.complete,
+                    ) as? CatalogResult.Ok)?.value
                         ?.takeIf { it.movies.isNotEmpty() || it.shows.isNotEmpty() }
                         ?.let { r -> r.withNote("Showing “${intent.rest}”" + if (r.relaxed || intent.languages.isEmpty()) "." else " in ${intent.languages.joinToString(" and ")}.") }
                 } else null
@@ -854,7 +903,12 @@ fun AppShell(
     val appOnScreen = lifecycleState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
     val playing = stack.current.route == Route.LIVE_PLAYER || stack.current.route == Route.VOD_PLAYER || stack.current.route == Route.MULTI_VIEW
     val nflGenres by androidx.compose.runtime.rememberUpdatedState(visibleGenres)
-    GamesSearchEffect(connected && !playing && appOnScreen && !isKids, portalEpoch, liveState, sportsState, gamesFile) { nflGenres }
+    LaunchedEffect(stack.current) { activityGate.markInteractive() }
+    LaunchedEffect(searchState.query, searchState.filters) { if (onSearchRoute) activityGate.markInteractive() }
+    GamesSearchEffect(
+        connected && !playing && appOnScreen && !isKids && !onSearchRoute && searchState.phase !is SearchPhase.Loading,
+        portalEpoch, liveState, sportsState, gamesFile, activityGate,
+    ) { nflGenres }
     // 15-second sports reminder ticker.
     ReminderTicker(profileId, reminders, isKids, nowSecProvider) { dueReminder = it }
     // Automatic weekly / new-ID IMDb ratings refresh when offered.
@@ -876,7 +930,11 @@ fun AppShell(
     }
     val canIndex = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
     androidx.compose.runtime.SideEffect {
-        canIndex.set(connected && stack.current.route !in setOf(Route.LIVE_PLAYER, Route.VOD_PLAYER, Route.MULTI_VIEW, Route.SETUP) && searchState.phase !is SearchPhase.Loading)
+        canIndex.set(
+            connected &&
+                stack.current.route !in setOf(Route.LIVE_PLAYER, Route.VOD_PLAYER, Route.MULTI_VIEW, Route.SETUP, Route.SEARCH) &&
+                searchState.phase !is SearchPhase.Loading,
+        )
         searchState.index = indexer.status
     }
     val canTag = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
@@ -886,9 +944,9 @@ fun AppShell(
     // portal session when it is not in front). A flag on this app's own window: no device setting changes.
     val rootView = androidx.compose.ui.platform.LocalView.current
     androidx.compose.runtime.SideEffect { rootView.keepScreenOn = indexer.status.enabled && !indexer.status.complete }
-    LaunchedEffect(portalEpoch) { if (portalEpoch > 0) indexer.clear() }
+    LaunchedEffect(portalUrl) { if (portalUrl.isNotBlank()) withContext(Dispatchers.IO) { indexer.onPortalChanged(portalUrl) } }
     LaunchedEffect(indexer) { withContext(Dispatchers.IO) { indexer.refreshStatus() } }
-    LaunchedEffect(indexer, indexTick) { if (indexer.enabled) withContext(Dispatchers.IO) { indexer.run { canIndex.get() } } }
+    LaunchedEffect(indexer, indexTick) { if (indexer.enabled) withContext(Dispatchers.IO) { indexer.run { canIndex.get() && activityGate.isQuiet() } } }
     // Suggestions follow the typed text only. Once a query has a list it stays put while the viewer moves through it, even if the
     // title index or the channel list grows in the background (that used to reorder the rows under the viewer's focus).
     SearchSuggestionsEffect(
@@ -2346,6 +2404,7 @@ private fun SearchSuggestionsEffect(
 @Composable
 private fun GamesSearchEffect(
     active: Boolean, portalEpoch: Int, liveState: LiveBrowseState, sportsState: SportsState, gamesFile: java.io.File,
+    activityGate: io.github.ravindren_sm.openstream.data.PortalActivityGate,
     genres: () -> List<io.github.ravindren_sm.openstream.provider.LiveGenre>,
 ) {
     LaunchedEffect(active, portalEpoch) {
@@ -2355,7 +2414,7 @@ private fun GamesSearchEffect(
         while (true) {
             // The groups reach this state on the redraw after they load; check again shortly instead of waiting a full minute
             // (a run once lost its pass that way: the viewer started a game inside that minute).
-            if (genres().isEmpty()) { delay(2_000); continue }
+            if (genres().isEmpty() || !activityGate.isQuiet()) { delay(2_000); continue }
             val games = sportsState.games
             // A pass the background job finished while the app was away.
             runCatching { if (gamesFile.exists()) GamesSearch.decode(gamesFile.readText()).let { (list, at) -> games.restoreIfNewer(list, at) } }

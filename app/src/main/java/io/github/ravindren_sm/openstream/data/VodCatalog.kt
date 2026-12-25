@@ -29,38 +29,59 @@ data class VodCategory(val id: String, val title: String) {
  * VOD catalog calls for the Movies and Shows screens. Every call runs on the portal session's thread
  * and blocks: call off the main thread. Failures carry fixed text.
  */
-class VodCatalog(private val session: PortalSession) {
+class VodCatalog(
+    private val session: PortalSession,
+    private val categoryStore: CategoryCacheStore? = null,
+    private val portalFp: String = "",
+    private val nowMillis: () -> Long = System::currentTimeMillis,
+    private val onTitlesFetched: ((categoryId: String, page: Int, pageSize: Int, items: List<VodItem>) -> Unit)? = null,
+) {
+    @Volatile private var cachedCategories: List<VodCategory>? = null
 
     /** Categories of one tab, without the portal's mixed "All" entry, in the portal's order. */
-    fun categories(kind: VodKind): CatalogResult<List<VodCategory>> {
-        var parsed: List<Pair<String, String>> = emptyList()
-        val result = session.withSession { m ->
-            m.call { c -> val (r, cats) = c.vodCategories("vod"); parsed = cats; r }
-        } ?: return CatalogResult.Failed(LiveCatalog.NOT_CONNECTED)
-        if (!result.ok) return CatalogResult.Failed(NO_CATEGORIES)
-        val list = parsed
-            .filter { (id, _) -> id != "*" }
-            .map { (id, title) -> VodCategory(id, PortalText.decodeEntities(title).trim().ifEmpty { "?" }) }
-            .filter { VodCategory.kindOf(it.title) == kind }
-        return CatalogResult.Ok(list)
+    fun categories(kind: VodKind): CatalogResult<List<VodCategory>> = when (val r = allCategories()) {
+        is CatalogResult.Ok -> CatalogResult.Ok(r.value.filter { VodCategory.kindOf(it.title) == kind })
+        is CatalogResult.Failed -> r
     }
 
     /** Every category (movies and shows alike) without the portal's mixed "All" entry, in the portal's order. Used by the title index. */
-    fun allCategories(): CatalogResult<List<VodCategory>> {
+    fun allCategories(priority: PortalPriority = PortalPriority.INTERACTIVE): CatalogResult<List<VodCategory>> {
+        cachedCategories?.let { return CatalogResult.Ok(it) }
+        if (categoryStore != null && portalFp.isNotEmpty()) {
+            categoryStore.loadVodCategories(portalFp, nowMillis())?.let { cached ->
+                cachedCategories = cached
+                return CatalogResult.Ok(cached)
+            }
+        }
         var parsed: List<Pair<String, String>> = emptyList()
-        val result = session.withSession { m -> m.call { c -> val (r, cats) = c.vodCategories("vod"); parsed = cats; r } }
+        val result = session.withSession(priority) { m -> m.call { c -> val (r, cats) = c.vodCategories("vod"); parsed = cats; r } }
             ?: return CatalogResult.Failed(LiveCatalog.NOT_CONNECTED)
         if (!result.ok) return CatalogResult.Failed(NO_CATEGORIES)
-        return CatalogResult.Ok(parsed.filter { (id, _) -> id != "*" }.map { (id, title) -> VodCategory(id, PortalText.decodeEntities(title).trim().ifEmpty { "?" }) })
+        val list = parsed.filter { (id, _) -> id != "*" }.map { (id, title) -> VodCategory(id, PortalText.decodeEntities(title).trim().ifEmpty { "?" }) }
+        if (list.isNotEmpty()) {
+            cachedCategories = list
+            if (categoryStore != null && portalFp.isNotEmpty()) {
+                runCatching { categoryStore?.saveVodCategories(portalFp, list, nowMillis()) }
+            }
+        }
+        return CatalogResult.Ok(list)
     }
 
     /** One 1-based page of titles in [categoryId]. */
-    fun titles(categoryId: String, page: Int): CatalogResult<VodPage> {
+    fun titles(
+        categoryId: String,
+        page: Int,
+        priority: PortalPriority = PortalPriority.INTERACTIVE,
+        writeThrough: Boolean = true,
+    ): CatalogResult<VodPage> {
         var parsed: VodPage? = null
-        val result = session.withSession { m ->
+        val result = session.withSession(priority) { m ->
             m.call { c -> val (r, p) = c.vodTitles(categoryId, page); parsed = p; r }
         } ?: return CatalogResult.Failed(LiveCatalog.NOT_CONNECTED)
         val p = parsed
+        if (result.ok && p != null && writeThrough && p.items.isNotEmpty()) {
+            onTitlesFetched?.invoke(categoryId, page, p.pageSize, p.items)
+        }
         return if (result.ok && p != null) CatalogResult.Ok(p) else CatalogResult.Failed(NO_TITLES)
     }
 

@@ -243,9 +243,9 @@ class DiscoveryAndGuideUiTest {
 
             rule.onNodeWithTag(GUIDE_GROUP_ID).performClick()
             rule.waitUntil(timeoutMillis = 5_000) {
-                rule.onAllNodesWithText("✓  Sports").fetchSemanticsNodes().isNotEmpty()
+                rule.onAllNodesWithText("Sports").fetchSemanticsNodes().isNotEmpty()
             }
-            rule.onNodeWithText("✓  Sports").assertIsDisplayed()
+            rule.onNodeWithText("Sports").assertIsDisplayed()
             rule.onAllNodesWithText("Noisy Genre", substring = true).assertCountEquals(0)
         } finally {
             session.shutdown()

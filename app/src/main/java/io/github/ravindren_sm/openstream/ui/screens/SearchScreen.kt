@@ -56,6 +56,8 @@ import io.github.ravindren_sm.openstream.ui.theme.Tokens
 import androidx.compose.foundation.layout.Row
 import androidx.compose.ui.Alignment
 import io.github.ravindren_sm.openstream.ui.components.HEART
+import io.github.ravindren_sm.openstream.ui.components.OsCheckIcon
+import io.github.ravindren_sm.openstream.ui.components.OsHeartIcon
 
 const val SEARCH_INPUT_ID = "search-input"
 const val SEARCH_GO_ID = "search-go"
@@ -181,8 +183,7 @@ fun SearchScreen(
         OsTextField(
             id = SEARCH_INPUT_ID, memory = memory, value = state.query, onValueChange = { state.query = it }, upId = upTarget,
             label = "Search",
-            hint = if (isKids) "Movies and shows. Back closes the keyboard; then Down reaches the Search button and the results."
-            else "Movies, shows and channels. Back closes the keyboard; then Down reaches the Search button and the results.",
+            hint = if (isKids) "Movies and shows" else "Movies, shows and channels",
             imeAction = ImeAction.Done,
             downId = SEARCH_GO_ID,
             onDone = { state.submitTick++ },
@@ -295,8 +296,8 @@ private fun IndexPanel(status: IndexStatus, memory: FocusMemory, onEnable: () ->
             }
             else -> {
                 Text(
-                    if (status.titles > 0) "Title index paused at ${status.percent}% · $titles titles." else
-                        "Build a title index so search can suggest instantly: it saves about 130,000 title names (around 20 MB) on this device, reading one page at a time over a couple of hours while the app is open.",
+                    if (status.titles > 0) "Title index paused at ${status.percent}% ($titles titles)." else
+                        "Saves title names on this device for instant search.",
                     style = Tokens.Body, color = Tokens.TextSecondary,
                 )
                 OsFocusable(id = "search-index-enable", memory = memory, variant = FocusVariant.BUTTON, onSelect = onEnable) { _ ->
@@ -390,7 +391,7 @@ private fun PosterRow(
                 Column(Modifier.background(Tokens.Surface1)) {
                     Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f)) {
                         Poster(PosterUrl.resolve(v.posterUri, portalUrl), Modifier.fillMaxSize(), targetWidthPx = 300)
-                        if (g.versions.any(isFavorite)) Text(HEART, style = Tokens.BodyLarge, color = Tokens.StatusError, modifier = Modifier.align(Alignment.TopStart).padding(Spacing.S1))
+                        if (g.versions.any(isFavorite)) OsHeartIcon(tint = Tokens.StatusError, size = 18.dp, modifier = Modifier.align(Alignment.TopStart).padding(Spacing.S1))
                         // Merged entries: say how many versions there are and highlight quality/language differences.
                         if (g.count > 1) {
                             val tags = g.versions.mapNotNull { ver ->
@@ -453,7 +454,16 @@ private fun FilterBar(
             FilterChip(chipId(FilterPicker.GENRE), chipLabel("Genre", f.genres.sorted()), f.genres.isNotEmpty(), memory) { onOpen(FilterPicker.GENRE) }
             FilterChip(chipId(FilterPicker.CATEGORY), chipLabel("Category", f.categoryIds.mapNotNull { titles[it] }.sorted()), f.categoryIds.isNotEmpty(), memory) { onOpen(FilterPicker.CATEGORY) }
             FilterChip(chipId(FilterPicker.RATING), if (f.minRating == null) "Rating" else "Rating ${"%.0f".format(f.minRating)}+", f.minRating != null, memory) { onOpen(FilterPicker.RATING) }
-            FilterChip("search-filter-subs", if (f.englishSubtitles) "✓ English subtitles" else "English subtitles", f.englishSubtitles, memory) { onChange(f.copy(englishSubtitles = !f.englishSubtitles)) }
+            OsFocusable(id = "search-filter-subs", memory = memory, variant = FocusVariant.BUTTON, onSelect = { onChange(f.copy(englishSubtitles = !f.englishSubtitles)) }) { _ ->
+                Row(
+                    modifier = Modifier.padding(horizontal = Spacing.S2, vertical = Spacing.S1),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (f.englishSubtitles) OsCheckIcon(tint = Tokens.AccentPrimary, size = 14.dp)
+                    Text("English subtitles", style = Tokens.Body, color = if (f.englishSubtitles) Tokens.AccentPrimary else Tokens.TextPrimary, maxLines = 1)
+                }
+            }
             if (f.isActive) FilterChip("search-filter-clear", "Clear filters", false, memory) { onChange(SearchFilters()); refocus++ }
         }
         val saved = state.defaultFilters
@@ -464,7 +474,7 @@ private fun FilterBar(
             }
         }
         if (f.isActive) Text("Filters apply to movies and shows; channels are hidden while a filter is on.", style = Tokens.Body, color = Tokens.TextSecondary)
-        if (f.englishSubtitles) Text("English subtitles: only titles whose name or category says so; the portal does not list subtitles in its catalog, so some titles that have them are missed.", style = Tokens.Body, color = Tokens.TextSecondary)
+        if (f.englishSubtitles) Text("Only matches titles labeled with English subtitles.", style = Tokens.Body, color = Tokens.TextSecondary)
     }
 }
 

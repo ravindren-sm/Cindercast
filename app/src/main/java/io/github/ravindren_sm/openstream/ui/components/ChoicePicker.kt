@@ -33,6 +33,8 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
 import io.github.ravindren_sm.openstream.ui.focus.FocusMemory
@@ -86,14 +88,27 @@ fun ChoicePicker(
                     val isClear = c.id == clearId
                     val chosen = !isDone && (if (isClear) selected.isEmpty() else c.id in selected)
                     OsFocusable(
-                        id = choiceId(i), memory = memory, variant = FocusVariant.ROW, modifier = Modifier.fillMaxWidth(),
+                        id = choiceId(i), memory = memory, variant = FocusVariant.ROW,
+                        modifier = Modifier.fillMaxWidth().semantics { if (chosen) stateDescription = "Selected" },
                         onSelect = { when { isDone -> close(); isClear -> { onClear(); close() }; else -> { onToggle(c.id); if (!multi) close() } } },
                     ) { _ ->
-                        Text(
-                            (if (chosen) "✓  " else if (multi && !isDone) "    " else "") + c.label,
-                            style = Tokens.BodyLarge, color = if (chosen) Tokens.AccentPrimary else Tokens.TextPrimary, maxLines = 1,
+                        androidx.compose.foundation.layout.Row(
                             modifier = Modifier.padding(horizontal = Spacing.S2, vertical = Spacing.S1),
-                        )
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(Spacing.S1),
+                        ) {
+                            if (chosen) {
+                                OsCheckIcon(tint = Tokens.AccentPrimary, size = 18.dp)
+                            } else if (multi && !isDone) {
+                                Box(Modifier.width(18.dp))
+                            }
+                            Text(
+                                c.label,
+                                style = Tokens.BodyLarge,
+                                color = if (chosen) Tokens.AccentPrimary else Tokens.TextPrimary,
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
             }

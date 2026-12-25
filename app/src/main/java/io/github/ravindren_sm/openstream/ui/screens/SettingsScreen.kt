@@ -116,9 +116,9 @@ fun SettingsScreen(model: SettingsModel, memory: FocusMemory, modifier: Modifier
         memory.tryFocus(settingRailFocusId(selectedSection))
     }
     val indexValue = when {
-        model.index.complete && model.index.enabled -> "Ready · %,d titles".format(model.index.titles)
-        model.index.enabled -> "Building ${model.index.percent}%% · %,d titles".format(model.index.titles)
-        model.index.titles > 0 -> "Paused at ${model.index.percent}%% · %,d titles".format(model.index.titles)
+        model.index.complete && model.index.enabled -> "Ready (%,d titles)".format(model.index.titles)
+        model.index.enabled -> "Building ${model.index.percent}%% (%,d titles)".format(model.index.titles)
+        model.index.titles > 0 -> "Paused at ${model.index.percent}%% (%,d titles)".format(model.index.titles)
         else -> "Not built"
     }
     val sections: List<Pair<String, List<Row_>>> = listOf(
@@ -156,7 +156,7 @@ fun SettingsScreen(model: SettingsModel, memory: FocusMemory, modifier: Modifier
             }
         },
         "Search & Index" to listOf(
-            Row_("Use my search defaults everywhere", if (model.applyDefaultsEverywhere) "On · ${model.defaultsSummary}" else "Off", if (model.applyDefaultsEverywhere) "Turn off" else "Turn on", run = model.onToggleApplyDefaults),
+            Row_("Use my search defaults everywhere", if (model.applyDefaultsEverywhere) "On (${model.defaultsSummary})" else "Off", if (model.applyDefaultsEverywhere) "Turn off" else "Turn on", run = model.onToggleApplyDefaults),
             Row_("Title index (fast search and sorting)", indexValue, if (model.index.enabled) "Pause" else if (model.index.titles > 0) "Resume" else "Build",
                 run = { if (model.index.enabled) model.onPauseIndex() else model.onBuildIndex() }),
             Row_("Title index data", if (model.index.titles > 0) "%,d titles on this device".format(model.index.titles) else "None", "Delete", "Delete the title index? It can be built again.", enabled = model.index.titles > 0, run = model.onClearIndex),
@@ -172,7 +172,7 @@ fun SettingsScreen(model: SettingsModel, memory: FocusMemory, modifier: Modifier
             Row_("Tag service key (themoviedb.org)", if (model.tagStatus.hasKey) "Saved on this device" else "Not set", if (model.tagStatus.hasKey) "Replace…" else "Set key…", run = model.onSetTagKey),
             Row_("What is sent", "Title names and years, with your key. Nothing else.", "", run = {}),
             Row_("Checking titles", tagSummary(model.tagStatus), if (!model.tagStatus.hasKey) "" else if (model.tagStatus.running) "Pause" else "Start", enabled = model.tagStatus.hasKey, run = model.onToggleTagging),
-            Row_("Tags on this device", "%,d checked · %,d matched · %,d with an age certification".format(model.tagStatus.counts.checked, model.tagStatus.counts.matched, model.tagStatus.counts.graded), "Remove key and tags", "Remove the key and every tag? Titles keep the portal's own labels.", enabled = model.tagStatus.hasKey || model.tagStatus.counts.checked > 0, run = model.onClearTags),
+            Row_("Tags on this device", "%,d checked, %,d matched, %,d certified".format(model.tagStatus.counts.checked, model.tagStatus.counts.matched, model.tagStatus.counts.graded), "Remove key and tags", "Remove the key and every tag? Titles keep the portal's own labels.", enabled = model.tagStatus.hasKey || model.tagStatus.counts.checked > 0, run = model.onClearTags),
             if (!model.imdbOffered) null else Row_("IMDb ratings file", when {
                 model.imdbBusy -> "Downloading…"
                 model.imdbMessage != null -> model.imdbMessage
@@ -277,7 +277,10 @@ fun SettingsScreen(model: SettingsModel, memory: FocusMemory, modifier: Modifier
                 }
                 if (selectedSection == sections.lastIndex) {
                     Text("About", style = Tokens.TitleMedium, color = Tokens.AccentPrimary, modifier = Modifier.padding(top = Spacing.S3))
-                    Text("Cindercast ${model.version} · MIT licence", style = Tokens.Body, color = Tokens.TextPrimary)
+                    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.S2)) {
+                        Text("Cindercast ${model.version}", style = Tokens.Body, color = Tokens.TextPrimary)
+                        Text("MIT licence", style = Tokens.Body, color = Tokens.TextSecondary)
+                    }
                     Text("Your portal details, favorites and history stay on this device. Nothing is sent anywhere except to your portal and, only if you add a key above, title names and years to themoviedb.org.", style = Tokens.Body, color = Tokens.TextSecondary)
                     Text("This product uses the TMDB API but is not endorsed or certified by TMDB.", style = Tokens.Body, color = Tokens.TextSecondary)
                 }
