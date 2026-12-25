@@ -43,6 +43,21 @@ sealed interface ImdbResult {
     class Failed(val message: String) : ImdbResult
 }
 
+/** Policy for keeping local IMDb ratings fresh without hammering datasets.imdbws.com. */
+object ImdbRefreshPolicy {
+    const val REFRESH_MILLIS = 7L * 24 * 3600 * 1000
+    const val MIN_RETRY_GAP_MILLIS = 6L * 3600 * 1000
+    const val NEW_IDS_THRESHOLD = 25
+
+    fun shouldAutoRefresh(withImdbId: Int, imdbScored: Int, lastRefreshedAtMs: Long, nowMs: Long): Boolean {
+        if (withImdbId <= 0) return false
+        if (lastRefreshedAtMs <= 0L) return true
+        val elapsed = nowMs - lastRefreshedAtMs
+        return elapsed >= REFRESH_MILLIS ||
+            (elapsed >= MIN_RETRY_GAP_MILLIS && (withImdbId - imdbScored) >= NEW_IDS_THRESHOLD)
+    }
+}
+
 /** Downloads the file and stores the ratings of known titles. Blocking: call off the main thread. */
 class ImdbRatingsLoader(
     private val dao: TitleTagDao,

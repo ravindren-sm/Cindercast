@@ -26,4 +26,16 @@ class ImdbRatingsTest {
         assertEquals("Information courtesy of IMDb (https://www.imdb.com). Used with permission.", ImdbRatings.CREDIT)
         assertFalse(ImdbRatings.URL.contains("imdb.com/title"))
     }
+
+    @Test fun `refresh policy respects empty ids, initial load, weekly expiry, and new id threshold`() {
+        val hour = 3_600_000L
+        val day = 24 * hour
+        assertFalse(ImdbRefreshPolicy.shouldAutoRefresh(0, 0, 0L, 10 * day))
+        assertTrue(ImdbRefreshPolicy.shouldAutoRefresh(10, 0, 0L, 10 * day))
+        assertFalse(ImdbRefreshPolicy.shouldAutoRefresh(100, 100, 10 * day, 11 * day))
+        assertTrue(ImdbRefreshPolicy.shouldAutoRefresh(100, 100, 10 * day, 17 * day))
+        assertFalse(ImdbRefreshPolicy.shouldAutoRefresh(130, 100, 10 * day, 10 * day + 2 * hour))
+        assertTrue(ImdbRefreshPolicy.shouldAutoRefresh(130, 100, 10 * day, 10 * day + 7 * hour))
+        assertFalse(ImdbRefreshPolicy.shouldAutoRefresh(120, 100, 10 * day, 10 * day + 7 * hour))
+    }
 }

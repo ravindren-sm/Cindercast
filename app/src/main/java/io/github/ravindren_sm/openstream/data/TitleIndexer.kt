@@ -46,6 +46,7 @@ class TitleIndexer(
     private val prefs: SharedPreferences,
     private val nowMillis: () -> Long = System::currentTimeMillis,
     private val pauseBetweenMillis: Long = 300,
+    private val onNewTitles: (Int) -> Unit = {},
 ) {
     var state: IndexerState by mutableStateOf(IndexerState.Off())
         private set
@@ -71,7 +72,9 @@ class TitleIndexer(
 
     /** Forgets everything (the next [enable] starts over). */
     suspend fun clear() {
-        pause(); dao.clearTitles(); dao.clearProgress(); prefs.edit().remove(KEY_COMPLETED_AT).apply(); readyCategories = emptySet(); state = IndexerState.Off()
+        pause(); dao.clearTitles(); dao.clearProgress()
+        prefs.edit().remove(KEY_COMPLETED_AT).remove(KEY_INCREMENTAL_AT).apply()
+        readyCategories = emptySet(); state = IndexerState.Off()
     }
 
     /** Reads the stored counts into [state] (and derived [status]; cheap; call when the screen opens). */
@@ -93,11 +96,63 @@ class TitleIndexer(
     private var knownCategories: List<VodCategory> = emptyList()
 
     /**
+     * Gentle daily incremental check across [categories]: reads only the newest pages (`sortby=added`) and stops early for
+     * each category as soon as a page contains no previously unseen IDs. Returns the number of newly discovered titles.
+     */
+    internal suspend fun runIncrementalRefresh(canWork: () -> Boolean, categories: List<VodCategory>): Int {
+        var totalNew = 0
+        var failures = 0
+        for (cat in categories) {
+            if (!enabled) return totalNew
+            while (!canWork()) {
+                if (!enabled) return totalNew
+                delay(2_000)
+            }
+            val existingIds = dao.idsInCategory(cat.id).toHashSet()
+            for (page in 1..INCREMENTAL_MAX_PAGES) {
+                if (!enabled) return totalNew
+                while (!canWork()) {
+                    if (!enabled) return totalNew
+                    delay(2_000)
+                }
+                when (val r = catalog.titles(cat.id, page)) {
+                    is CatalogResult.Ok -> {
+                        failures = 0
+                        val items = r.value.items
+                        if (items.isEmpty()) break
+                        val base = (page - 1) * r.value.pageSize.coerceAtLeast(1)
+                        dao.putTitles(items.mapIndexed { i, item -> entityOf(it = item, categoryId = cat.id, ord = base + i) })
+                        var addedOnPage = 0
+                        for (item in items) {
+                            if (existingIds.add(item.id)) addedOnPage++
+                        }
+                        totalNew += addedOnPage
+                        if (addedOnPage == 0) break
+                    }
+                    is CatalogResult.Failed -> {
+                        if (++failures >= MAX_FAILURES) return totalNew
+                        delay(5_000)
+                    }
+                }
+                if (pauseBetweenMillis > 0) delay(pauseBetweenMillis)
+            }
+        }
+        if (enabled) {
+            prefs.edit().putLong(KEY_INCREMENTAL_AT, nowMillis()).apply()
+            refreshStatus()
+            if (totalNew > 0) onNewTitles(totalNew)
+        }
+        return totalNew
+    }
+
+    /**
      * Runs until cancelled, finished or disabled. [canWork] says whether a request may be made right now (for example
      * not while a player is open). Blocking portal calls happen on the caller's dispatcher: use Dispatchers.IO.
      */
     suspend fun run(canWork: () -> Boolean) {
         var failures = 0
+        val seenByCategory = HashMap<String, MutableSet<String>>()
+        var passAddedNew = false
         ensureCurrentVersion()
         while (enabled) {
             if (!canWork()) { delay(2_000); continue }
@@ -110,21 +165,60 @@ class TitleIndexer(
             var progress = dao.progress().associateBy { it.categoryId }
             val finishedAt = prefs.getLong(KEY_COMPLETED_AT, 0)
             if (finishedAt > 0) {
-                if (nowMillis() - finishedAt < REFRESH_MILLIS) { refreshStatus(); delay(60_000); continue }
-                dao.clearProgress(); prefs.edit().remove(KEY_COMPLETED_AT).apply(); progress = emptyMap()   // time for a refresh pass
+                val now = nowMillis()
+                if (now - finishedAt < REFRESH_MILLIS) {
+                    val lastInc = prefs.getLong(KEY_INCREMENTAL_AT, finishedAt)
+                    if (now - lastInc >= INCREMENTAL_REFRESH_MILLIS) {
+                        runIncrementalRefresh(canWork, knownCategories)
+                        delay(60_000)
+                        continue
+                    }
+                    refreshStatus(); delay(60_000); continue
+                }
+                dao.clearProgress()
+                prefs.edit().remove(KEY_COMPLETED_AT).apply()
+                progress = emptyMap()   // time for a full refresh pass
+                seenByCategory.clear()
+                passAddedNew = false
             }
             val next = knownCategories.firstOrNull { progress[it.id]?.done != true }
             if (next == null) {
-                prefs.edit().putLong(KEY_COMPLETED_AT, nowMillis()).apply(); refreshStatus(); continue
+                val activeCats = knownCategories.mapTo(HashSet()) { it.id }
+                for (catId in dao.indexedCategoryIds()) {
+                    if (catId !in activeCats) dao.deleteCategory(catId)
+                }
+                val now = nowMillis()
+                prefs.edit().putLong(KEY_COMPLETED_AT, now).putLong(KEY_INCREMENTAL_AT, now).apply()
+                refreshStatus()
+                if (passAddedNew) {
+                    passAddedNew = false
+                    onNewTitles(1)
+                }
+                continue
             }
             val page = progress[next.id]?.nextPage ?: 1
+            if (page == 1) seenByCategory[next.id] = HashSet()
             when (val r = catalog.titles(next.id, page)) {
                 is CatalogResult.Ok -> {
                     failures = 0
+                    val items = r.value.items
                     val base = (page - 1) * r.value.pageSize.coerceAtLeast(1)
-                    dao.putTitles(r.value.items.mapIndexed { i, item -> entityOf(it = item, categoryId = next.id, ord = base + i) })
+                    if (items.isNotEmpty()) {
+                        seenByCategory[next.id]?.let { seen -> items.forEach { seen += it.id } }
+                        passAddedNew = true
+                    }
+                    dao.putTitles(items.mapIndexed { i, item -> entityOf(it = item, categoryId = next.id, ord = base + i) })
                     val pages = pageCount(r.value.totalItems, r.value.pageSize)
-                    val done = r.value.items.isEmpty() || page >= pages
+                    val done = items.isEmpty() || page >= pages
+                    if (done) {
+                        val seen = seenByCategory.remove(next.id)
+                        if (seen != null) {
+                            val stale = dao.idsInCategory(next.id).filter { it !in seen }
+                            stale.chunked(PRUNE_CHUNK_SIZE).forEach { chunk ->
+                                dao.deleteIdsInCategory(next.id, chunk)
+                            }
+                        }
+                    }
                     dao.putProgress(IndexProgressEntity(next.id, page + 1, r.value.totalItems, done))
                     refreshStatus()
                 }
@@ -141,10 +235,14 @@ class TitleIndexer(
     companion object {
         const val KEY_ENABLED = "index_enabled"
         const val KEY_COMPLETED_AT = "index_completed_at"
+        const val KEY_INCREMENTAL_AT = "index_incremental_at"
         const val KEY_VERSION = "index_version"
         /** 2: rows carry ratings and the portal's order. */
         const val INDEX_VERSION = 2
         const val REFRESH_MILLIS = 7L * 24 * 3600 * 1000
+        const val INCREMENTAL_REFRESH_MILLIS = 24L * 3600 * 1000
+        const val INCREMENTAL_MAX_PAGES = 3
+        private const val PRUNE_CHUNK_SIZE = 500
         const val MAX_FAILURES = 5
 
         fun pageCount(totalItems: Int, pageSize: Int): Int = if (totalItems <= 0 || pageSize <= 0) 0 else (totalItems + pageSize - 1) / pageSize

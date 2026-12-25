@@ -128,6 +128,18 @@ interface CatalogIndexDao {
     suspend fun match(prefix: String, wordPrefix: String, limit: Int): List<CatalogTitleEntity>
     @Query("DELETE FROM catalog_titles") suspend fun clearTitles()
 
+    @Query("SELECT id FROM catalog_titles WHERE categoryId = :categoryId")
+    suspend fun idsInCategory(categoryId: String): List<String>
+
+    @Query("SELECT DISTINCT categoryId FROM catalog_titles")
+    suspend fun indexedCategoryIds(): List<String>
+
+    @Query("DELETE FROM catalog_titles WHERE categoryId = :categoryId AND id IN (:ids)")
+    suspend fun deleteIdsInCategory(categoryId: String, ids: List<String>)
+
+    @Query("DELETE FROM catalog_titles WHERE categoryId = :categoryId")
+    suspend fun deleteCategory(categoryId: String)
+
     /** The names after row [after], in row order: the whole index is read in portions of [limit] (see SmartSearch.similar). */
     @Query("SELECT rowid AS rowNumber, nameKey FROM catalog_titles WHERE rowid > :after ORDER BY rowid LIMIT :limit")
     suspend fun namesAfter(after: Long, limit: Int): List<IndexedName>

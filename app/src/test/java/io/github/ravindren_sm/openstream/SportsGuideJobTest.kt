@@ -19,8 +19,8 @@ class SportsGuideJobTest {
         assertFalse(SportsGuideJob.shouldRun(false, 100 * hour - 10 * 60_000L, 100 * hour, noon))
     }
 
-    @Test fun `reads only from 7 am until 5 pm`() {
-        for (h in listOf(0, 1, 6, 17, 18, 23)) assertFalse("hour $h", SportsGuideJob.shouldRun(false, 0L, 100 * hour, h))
-        for (h in listOf(7, 12, 16)) assertTrue("hour $h", SportsGuideJob.shouldRun(false, 0L, 100 * hour, h))
+    @Test fun `reads only from 7 am until 11 pm`() {
+        for (h in listOf(0, 1, 6, 23)) assertFalse("hour $h", SportsGuideJob.shouldRun(false, 0L, 100 * hour, h))
+        for (h in listOf(7, 12, 17, 20, 22)) assertTrue("hour $h", SportsGuideJob.shouldRun(false, 0L, 100 * hour, h))
     }
 }

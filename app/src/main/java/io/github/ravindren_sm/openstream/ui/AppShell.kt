@@ -771,7 +771,21 @@ fun AppShell(
     }
     val searchSources = remember(portalEpoch, repo, effectiveDb) { SearchSources(repo, favorites, effectiveDb.catalogIndex()) { searchCatalog.cachedChannels() } }
     // The title index: opt-in, gentle, runs only while connected and not playing.
-    val indexer = remember(portalEpoch, effectiveDb) { TitleIndexer(vodCatalog, effectiveDb.catalogIndex(), appContext.getSharedPreferences("search", android.content.Context.MODE_PRIVATE)) }
+    val indexer = remember(portalEpoch, effectiveDb) {
+        TitleIndexer(
+            vodCatalog,
+            effectiveDb.catalogIndex(),
+            appContext.getSharedPreferences("search", android.content.Context.MODE_PRIVATE),
+            onNewTitles = {
+                shellScope.launch {
+                    if (tagKey != null && tagPrefs.getBoolean("tagging_auto_follow", false) && !tagPrefs.getBoolean("tagging_on", false)) {
+                        tagPrefs.edit().putBoolean("tagging_on", true).apply()
+                        tagTick++
+                    }
+                }
+            },
+        )
+    }
     // Saved searches: named searches over the on-device title index (per profile; adult profiles only).
     val savedStore = remember { io.github.ravindren_sm.openstream.data.SavedSearchStore(appContext.getSharedPreferences("saved_searches", android.content.Context.MODE_PRIVATE)) }
     val savedRunner = remember(effectiveDb, tagEnricher) { io.github.ravindren_sm.openstream.data.SavedSearchRunner(effectiveDb.catalogIndex(), tagEnricher) }
@@ -843,6 +857,17 @@ fun AppShell(
     GamesSearchEffect(connected && !playing && appOnScreen && !isKids, portalEpoch, liveState, sportsState, gamesFile) { nflGenres }
     // 15-second sports reminder ticker.
     ReminderTicker(profileId, reminders, isKids, nowSecProvider) { dueReminder = it }
+    // Automatic weekly / new-ID IMDb ratings refresh when offered.
+    val imdbOffered = androidx.compose.ui.res.booleanResource(io.github.ravindren_sm.openstream.R.bool.imdb_ratings_offered)
+    AutoImdbRefreshEffect(
+        active = imdbOffered && !playing && !imdbBusy,
+        imdbCounts = imdbCounts,
+        tagPrefs = tagPrefs,
+        db = effectiveDb,
+        isBusy = { imdbBusy },
+        setBusy = { imdbBusy = it },
+        onDone = { tagTick++ },
+    )
     // Mini-player lifecycle, route, and portal-epoch release rules.
     MiniPlayerRules(miniPlayer, stack.current.route, portalEpoch)
     LaunchedEffect(defaultScope?.summary(), moviesState, showsState, liveState, profile?.showAdultCategories) {
@@ -1263,8 +1288,17 @@ fun AppShell(
                     onManageProfiles = { val returnId = memory.focusedId; withPin("Enter the PIN to manage profiles") { profileOverlay = ProfileOverlay.Manage(returnFocusId = returnId) } },
                     tagStatus = tagger.status,
                     onSetTagKey = { tagKeyDialog = true },
-                    onToggleTagging = { tagPrefs.edit().putBoolean("tagging_on", !tagPrefs.getBoolean("tagging_on", false)).apply(); tagTick++ },
-                    onClearTags = { shellScope.launch(Dispatchers.IO) { tagPrefs.edit().putBoolean("tagging_on", false).apply(); tagKeyStore.clear(); effectiveDb.titleTags().clear(); tagKey = null; tagTick++ } },
+                    onToggleTagging = {
+                        val next = !tagPrefs.getBoolean("tagging_on", false)
+                        tagPrefs.edit().putBoolean("tagging_on", next).putBoolean("tagging_auto_follow", next).apply()
+                        tagTick++
+                    },
+                    onClearTags = {
+                        shellScope.launch(Dispatchers.IO) {
+                            tagPrefs.edit().putBoolean("tagging_on", false).putBoolean("tagging_auto_follow", false).remove("imdb_refreshed_at").apply()
+                            tagKeyStore.clear(); effectiveDb.titleTags().clear(); tagKey = null; tagTick++
+                        }
+                    },
                     imdbCounts = imdbCounts,
                     imdbBusy = imdbBusy,
                     imdbMessage = imdbMessage,
@@ -1272,11 +1306,20 @@ fun AppShell(
                         imdbBusy = true; imdbMessage = null
                         shellScope.launch(Dispatchers.IO) {
                             val result = ImdbRatingsLoader(effectiveDb.titleTags()).load()
+                            if (result is ImdbResult.Done) {
+                                tagPrefs.edit().putLong("imdb_refreshed_at", System.currentTimeMillis()).apply()
+                            }
                             imdbMessage = when (result) { is ImdbResult.Done -> null; is ImdbResult.Failed -> result.message }
                             imdbBusy = false
                         }
                     },
-                    onClearImdb = { shellScope.launch(Dispatchers.IO) { effectiveDb.titleTags().forgetImdbScores(); tagTick++ } },
+                    onClearImdb = {
+                        shellScope.launch(Dispatchers.IO) {
+                            effectiveDb.titleTags().forgetImdbScores()
+                            tagPrefs.edit().remove("imdb_refreshed_at").apply()
+                            tagTick++
+                        }
+                    },
                     onToggleHideUnrated = { contentPolicy = contentPolicy.copy(hideUnrated = !contentPolicy.hideUnrated).also { policyStore.save(profileId, it) } },
                     hiddenCategories = hiddenCategories,
                     onUnhideCategory = { cat ->
@@ -2355,3 +2398,38 @@ private fun MiniPlayerRules(miniPlayer: LiveMiniPlayerController, route: Route, 
 /** One screen's block of [AppShell], compiled as its own method: the shell as a whole is over the size the JVM allows for one. */
 @Composable
 private fun ScreenPart(content: @Composable () -> Unit) = content()
+
+@Composable
+private fun AutoImdbRefreshEffect(
+    active: Boolean,
+    imdbCounts: Pair<Int, Int>,
+    tagPrefs: android.content.SharedPreferences,
+    db: OpenStreamDb,
+    isBusy: () -> Boolean,
+    setBusy: (Boolean) -> Unit,
+    onDone: () -> Unit,
+) {
+    LaunchedEffect(active, imdbCounts.first, imdbCounts.second) {
+        if (!active) return@LaunchedEffect
+        val lastAt = tagPrefs.getLong("imdb_refreshed_at", 0L)
+        if (!io.github.ravindren_sm.openstream.data.imdb.ImdbRefreshPolicy.shouldAutoRefresh(
+                withImdbId = imdbCounts.first,
+                imdbScored = imdbCounts.second,
+                lastRefreshedAtMs = lastAt,
+                nowMs = System.currentTimeMillis(),
+            )
+        ) return@LaunchedEffect
+        delay(5_000)
+        if (isBusy()) return@LaunchedEffect
+        setBusy(true)
+        try {
+            val result = withContext(Dispatchers.IO) { ImdbRatingsLoader(db.titleTags()).load() }
+            if (result is ImdbResult.Done) {
+                tagPrefs.edit().putLong("imdb_refreshed_at", System.currentTimeMillis()).apply()
+                onDone()
+            }
+        } finally {
+            setBusy(false)
+        }
+    }
+}

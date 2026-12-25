@@ -18,8 +18,8 @@ import kotlinx.coroutines.runBlocking
  * runs the job about hourly (a window, not a fixed clock time, and later if the stick is busy or resting). It opens its own
  * short portal session, reads the guides (the same pass the app runs while it is on screen), saves the result where the app
  * looks for it, and closes the session. It does nothing while the app is on screen (the app does the same itself every hour),
- * nothing if a pass finished within [SKIP_IF_NEWER_MILLIS], and nothing outside the daytime hours ([ACTIVE_FROM_HOUR] to
- * [ACTIVE_UNTIL_HOUR]); in the evening the app's own hourly pass (while it is open) keeps the guide fresh.
+ * nothing if a pass finished within [SKIP_IF_NEWER_MILLIS], and nothing outside active viewing hours ([ACTIVE_FROM_HOUR] to
+ * [ACTIVE_UNTIL_HOUR], 7 AM–11 PM local time); overnight it stays quiet.
  */
 class SportsGuideJob : JobService() {
     @Volatile private var worker: Thread? = null
@@ -46,9 +46,9 @@ class SportsGuideJob : JobService() {
         const val PERIOD_MILLIS = 60 * 60_000L
         /** A pass this recent is enough. */
         const val SKIP_IF_NEWER_MILLIS = 45 * 60_000L
-        /** Reads only from this hour (local, 24 h clock) up to, not including, [ACTIVE_UNTIL_HOUR]: 7 am to 5 pm. */
+        /** Reads only from this hour (local, 24 h clock) up to, not including, [ACTIVE_UNTIL_HOUR]: 7 am to 11 pm. */
         const val ACTIVE_FROM_HOUR = 7
-        const val ACTIVE_UNTIL_HOUR = 17
+        const val ACTIVE_UNTIL_HOUR = 23
         const val FILE_NAME = "sports-listings.json"
 
         /** Whether the job should read the guides now. */
