@@ -89,6 +89,8 @@ import io.github.ravindren_sm.openstream.ui.components.PinDialog
 import io.github.ravindren_sm.openstream.ui.screens.ProfileDraft
 import io.github.ravindren_sm.openstream.ui.screens.ProfilesModel
 import io.github.ravindren_sm.openstream.ui.screens.ProfilesScreen
+import io.github.ravindren_sm.openstream.ui.components.Choice
+import io.github.ravindren_sm.openstream.ui.components.ChoicePicker
 import io.github.ravindren_sm.openstream.ui.components.VersionPicker
 import io.github.ravindren_sm.openstream.ui.screens.DETAIL_VERSIONS_ID
 import io.github.ravindren_sm.openstream.ui.screens.SHOW_VERSIONS_ID
@@ -876,6 +878,7 @@ fun AppShell(
     )
     // A picker for the versions of a title opened from Search, and which versions the open page has.
     var pickerOpen by remember { mutableStateOf(false) }
+    var exitConfirmOpen by remember { mutableStateOf(false) }
     var autoPlayNext by remember { mutableStateOf(searchPrefs.getBoolean("autoplay_next", true)) }
     var detailVersions: List<VodItem> by remember { mutableStateOf(emptyList()) }
 
@@ -925,7 +928,7 @@ fun AppShell(
     BackHandler {
         if (memory.justFinishedEditing()) return@BackHandler    // that Back closed a keyboard
         val previous = stack.goBack()
-        if (previous == null) onExit() else stack = previous
+        if (previous == null) exitConfirmOpen = true else stack = previous
     }
 
     val topTab: Route? = stack.frames.lastOrNull { it.route.isTab }?.route
@@ -1549,6 +1552,19 @@ fun AppShell(
                 if (onShow) showDetail = ShowDetailState(v, vodCatalog) else favItem = v
             },
             onDismiss = { pickerOpen = false },
+        )
+    }
+    if (exitConfirmOpen) {
+        ChoicePicker(
+            title = "Exit Cindercast?",
+            options = listOf(Choice("exit", "Exit"), Choice("stay", "Stay")),
+            selected = emptySet(),
+            multi = false,
+            note = "Press Back or choose Stay to keep watching.",
+            memory = memory,
+            returnFocusId = memory.focusedId ?: tabFocusId(Route.HOME),
+            onToggle = { id -> if (id == "exit") onExit() },
+            onClose = { exitConfirmOpen = false },
         )
     }
         if (tagKeyDialog) {

@@ -63,6 +63,11 @@ class NavStackTest {
         assertTrue(!NavStack.start().canGoBack)
     }
 
+    @Test fun `back on home returns null even if another route is below it`() {
+        val s = NavStack.start(Route.LIVE_PLAYER).navigate(Route.HOME, currentFocusId = null)
+        assertNull(s.goBack())
+    }
+
     @Test fun `replace swaps the top screen and keeps its saved focus`() {
         val s = NavStack.start()
             .navigate(Route.MOVIES, currentFocusId = "tab-movies")

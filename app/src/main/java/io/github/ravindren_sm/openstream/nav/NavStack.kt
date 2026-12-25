@@ -91,7 +91,7 @@ class NavStack private constructor(
     }
 
     fun goBack(): NavStack? {
-        if (!canGoBack) return null
+        if (current.route == Route.HOME || !canGoBack) return null
         val remaining = frames.dropLast(1)
         return NavStack(remaining, restoreFocusId = remaining.last().savedFocusId)
     }

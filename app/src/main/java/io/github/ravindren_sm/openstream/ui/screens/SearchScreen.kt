@@ -254,7 +254,21 @@ fun SearchScreen(
         }
         if (shown != null && phase !is SearchPhase.Failed) {
             Box(Modifier.graphicsLayer { alpha = if (phase is SearchPhase.Loading) 0.65f else 1f }) {
-                Results(shown, state.query.trim(), state.filters.isActive, state.filters.summary { id -> state.categories.firstOrNull { it.id == id }?.title }, portalUrl, memory, isFavoriteVod, isFavoriteChannel, onOpenChannel, onOpenProgram, onOpenMovie, onOpenShow)
+                Results(
+                    shown,
+                    state.query.trim(),
+                    state.filters.isActive,
+                    state.filters.summary { id -> state.categories.firstOrNull { it.id == id }?.title },
+                    portalUrl,
+                    memory,
+                    isFavoriteVod,
+                    isFavoriteChannel,
+                    onOpenChannel,
+                    onOpenProgram,
+                    onOpenMovie,
+                    onOpenShow,
+                    onClearFilters = { onFiltersChange(SearchFilters()) },
+                )
             }
         }
         IndexPanel(state.index, memory, onEnableIndex, onPauseIndex)
@@ -298,14 +312,35 @@ private fun IndexPanel(status: IndexStatus, memory: FocusMemory, onEnable: () ->
 private fun Results(
     r: SearchResults, query: String, filtersOn: Boolean, filterSummary: String, portalUrl: String, memory: FocusMemory, isFavoriteVod: (VodItem) -> Boolean,
     isFavoriteChannel: (LiveChannel) -> Boolean, onOpenChannel: (List<LiveChannel>) -> Unit, onOpenProgram: (List<LiveChannel>) -> Unit, onOpenMovie: (TitleGroup) -> Unit, onOpenShow: (TitleGroup) -> Unit,
+    onClearFilters: () -> Unit,
 ) {
     if (r.isEmpty) {
         Text(if (r.similar.isNotEmpty()) "Nothing is spelled exactly “$query”. These are close." else "No matches for “$query”" + if (filtersOn) " with these filters" else "", style = Tokens.BodyLarge, color = Tokens.TextSecondary)
     }
-    if (r.relaxed) Text(
-        "Nothing matched “$query” with your filters ($filterSummary). These match without them; use Clear filters or the Any choices above to search this way.",
-        style = Tokens.BodyLarge, color = Tokens.StatusWarning,
-    )
+    if (r.relaxed) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(io.github.ravindren_sm.openstream.ui.theme.Radii.Md))
+                .background(Tokens.Surface2)
+                .padding(Spacing.S2),
+            verticalArrangement = Arrangement.spacedBy(Spacing.S1),
+        ) {
+            Text(
+                "No matches for “$query” with your active filters ($filterSummary).",
+                style = Tokens.TitleMedium,
+                color = Tokens.StatusWarning,
+            )
+            Text(
+                "Results are available if you clear filters — showing unfiltered matches below.",
+                style = Tokens.BodyLarge,
+                color = Tokens.TextPrimary,
+            )
+            OsFocusable(id = "search-relaxed-clear", memory = memory, variant = FocusVariant.BUTTON, onSelect = onClearFilters) { _ ->
+                Text("Clear filters", style = Tokens.BodyLarge, color = Tokens.TextPrimary, modifier = Modifier.padding(horizontal = Spacing.S3, vertical = Spacing.S1))
+            }
+        }
+    }
     r.note?.let { Text(it, style = Tokens.Body, color = Tokens.StatusWarning) }
     val similar = @Composable {
         PosterRow("Similar titles", r.similar, ::searchSimilarFocusId, query, portalUrl, memory, isFavoriteVod) { g -> if (g.best.isSeries) onOpenShow(g) else onOpenMovie(g) }
