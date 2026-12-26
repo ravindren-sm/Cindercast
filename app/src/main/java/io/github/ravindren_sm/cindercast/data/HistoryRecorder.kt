@@ -6,6 +6,7 @@ package io.github.ravindren_sm.cindercast.data
  */
 interface HistoryRecorder {
     fun record(target: PlayTarget, positionMs: Long, durationMs: Long)
+    fun recordLive(channel: io.github.ravindren_sm.cindercast.provider.LiveChannel, programmeName: String? = null) = Unit
 }
 
 /** For callers with no profile (tests, previews): remembers nothing. */

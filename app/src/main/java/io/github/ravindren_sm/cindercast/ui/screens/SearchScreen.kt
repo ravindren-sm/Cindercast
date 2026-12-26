@@ -254,7 +254,10 @@ fun SearchScreen(
             is SearchPhase.Done -> Unit
         }
         if (shown != null && phase !is SearchPhase.Failed) {
-            Box(Modifier.graphicsLayer { alpha = if (phase is SearchPhase.Loading) 0.65f else 1f }) {
+            Column(
+                Modifier.fillMaxWidth().graphicsLayer { alpha = if (phase is SearchPhase.Loading) 0.65f else 1f },
+                verticalArrangement = Arrangement.spacedBy(Spacing.S3),
+            ) {
                 Results(
                     shown,
                     state.query.trim(),
@@ -315,6 +318,7 @@ private fun Results(
     isFavoriteChannel: (LiveChannel) -> Boolean, onOpenChannel: (List<LiveChannel>) -> Unit, onOpenProgram: (List<LiveChannel>) -> Unit, onOpenMovie: (TitleGroup) -> Unit, onOpenShow: (TitleGroup) -> Unit,
     onClearFilters: () -> Unit,
 ) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Spacing.S3)) {
     if (r.isEmpty) {
         Text(if (r.similar.isNotEmpty()) "Nothing is spelled exactly “$query”. These are close." else "No matches for “$query”" + if (filtersOn) " with these filters" else "", style = Tokens.BodyLarge, color = Tokens.TextSecondary)
     }
@@ -375,6 +379,7 @@ private fun Results(
     PosterRow("Movies", r.movies, ::searchMovieFocusId, query, portalUrl, memory, isFavoriteVod, onOpenMovie)
     PosterRow("Shows", r.shows, ::searchShowFocusId, query, portalUrl, memory, isFavoriteVod, onOpenShow)
     if (!r.similarFirst) similar()
+    }
 }
 
 @Composable
@@ -383,6 +388,7 @@ private fun PosterRow(
     isFavorite: (VodItem) -> Boolean, onOpen: (TitleGroup) -> Unit,
 ) {
     if (items.isEmpty()) return
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Spacing.S2)) {
     Text(heading, style = Tokens.TitleMedium, color = Tokens.TextPrimary)
     LazyRow(modifier = Modifier.keepHorizontalFocus(memory, idOf(0)), horizontalArrangement = Arrangement.spacedBy(Spacing.S3), contentPadding = Spacing.CardRow) {
         itemsIndexed(items, key = { _, g -> g.best.id }, contentType = { _, _ -> "search-vod" }) { i, g ->
@@ -411,6 +417,7 @@ private fun PosterRow(
                 }
             }
         }
+    }
     }
 }
 

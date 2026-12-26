@@ -36,11 +36,13 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
+import io.github.ravindren_sm.cindercast.data.ChannelNames
 import io.github.ravindren_sm.cindercast.data.PinKinds
 import io.github.ravindren_sm.cindercast.data.PinnedRow
 import io.github.ravindren_sm.cindercast.data.PosterUrl
 import io.github.ravindren_sm.cindercast.nav.Route
 import io.github.ravindren_sm.cindercast.profiles.ContinueTile
+import io.github.ravindren_sm.cindercast.profiles.Kinds
 import io.github.ravindren_sm.cindercast.profiles.db.CustomChannelGroupEntity
 import io.github.ravindren_sm.cindercast.provider.LiveChannel
 import io.github.ravindren_sm.cindercast.provider.PortalText
@@ -263,6 +265,9 @@ private fun TileRow(
     LazyRow(modifier = Modifier.keepHorizontalFocus(memory, idOf(0)), horizontalArrangement = Arrangement.spacedBy(Spacing.S3), contentPadding = Spacing.CardRow) {
         itemsIndexed(tiles, key = { _, t -> t.resumeKey }, contentType = { _, _ -> "continue" }) { i, tile ->
             val id = idOf(i)
+            val isLive = tile.kind == Kinds.CHANNEL
+            val displayTitle = if (isLive) ChannelNames.parse(PortalText.decodeEntities(tile.title)).display else PortalText.decodeEntities(tile.title)
+            val posterUrl = PosterUrl.resolve(tile.posterUri, portalUrl)
             OsFocusable(
                 id = id, memory = memory, variant = FocusVariant.CARD, onSelect = { onSelect(tile) },
                 modifier = Modifier.width(width).onPreviewKeyEvent { e ->
@@ -271,8 +276,29 @@ private fun TileRow(
             ) { _ ->
                 Column(Modifier.background(Tokens.Surface1)) {
                     Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f)) {
-                        Poster(PosterUrl.resolve(tile.posterUri, portalUrl), Modifier.fillMaxSize(), targetWidthPx = 300)
-                        if (tile.isUpNext) {
+                        if (isLive && posterUrl == null) {
+                            Box(
+                                Modifier.fillMaxSize().background(Tokens.Surface2).padding(Spacing.S2),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(displayTitle, style = Tokens.TitleMedium, color = Tokens.TextPrimary, maxLines = 3)
+                            }
+                        } else {
+                            Poster(posterUrl, Modifier.fillMaxSize(), targetWidthPx = 300)
+                        }
+                        if (isLive) {
+                            Text(
+                                "LIVE",
+                                style = Tokens.Body,
+                                color = Tokens.StatusError,
+                                maxLines = 1,
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(Spacing.S1)
+                                    .background(Tokens.BgCanvas.copy(alpha = 0.85f), RoundedCornerShape(Radii.Sm))
+                                    .padding(horizontal = Spacing.S1, vertical = 2.dp),
+                            )
+                        } else if (tile.isUpNext) {
                             Text(
                                 "Up next",
                                 style = Tokens.Body,
@@ -285,15 +311,17 @@ private fun TileRow(
                                     .padding(horizontal = Spacing.S1, vertical = 2.dp),
                             )
                         }
-                        // Progress along the bottom edge of the poster.
-                        Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(6.dp).background(Tokens.SurfaceEmpty)) {
-                            Box(Modifier.fillMaxHeight().fillMaxWidth(tile.progress).background(if (tile.completed) Tokens.StatusSuccess else Tokens.AccentPrimary))
+                        if (!isLive) {
+                            // Progress along the bottom edge of the poster.
+                            Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(6.dp).background(Tokens.SurfaceEmpty)) {
+                                Box(Modifier.fillMaxHeight().fillMaxWidth(tile.progress).background(if (tile.completed) Tokens.StatusSuccess else Tokens.AccentPrimary))
+                            }
                         }
                     }
                     Column(Modifier.padding(Spacing.S1)) {
-                        Text(PortalText.decodeEntities(tile.title), style = Tokens.Body, color = Tokens.TextPrimary, maxLines = 1)
+                        Text(displayTitle, style = Tokens.Body, color = Tokens.TextPrimary, maxLines = 1)
                         tile.subtitle?.let { Text(PortalText.decodeEntities(it), style = Tokens.Body, color = Tokens.TextSecondary, maxLines = 1) }
-                        tile.timeLeft?.let { Text(it, style = Tokens.Body, color = if (tile.completed) Tokens.StatusSuccess else Tokens.AccentPrimary, maxLines = 1) }
+                        tile.timeLeft?.let { Text(it, style = Tokens.Body, color = if (isLive || tile.completed) Tokens.StatusSuccess else Tokens.AccentPrimary, maxLines = 1) }
                     }
                 }
             }
@@ -317,7 +345,9 @@ private fun TileMenu(tile: ContinueTile, memory: FocusMemory, onChoose: (TileAct
             add("Movie details" to TileAction.OPEN_MOVIE)
         }
         add("Remove from Home" to TileAction.REMOVE)
-        add((if (tile.completed) "Mark as not watched" else "Mark as watched") to TileAction.TOGGLE_WATCHED)
+        if (tile.kind != Kinds.CHANNEL) {
+            add((if (tile.completed) "Mark as not watched" else "Mark as watched") to TileAction.TOGGLE_WATCHED)
+        }
         add("Cancel" to null)
     }
     var index by remember { mutableIntStateOf(0) }

@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -418,7 +419,7 @@ private val GENRES = listOf("Action", "Adventure", "Animation", "Comedy", "Crime
 private val YEAR_STEPS = listOf(2020, 2010, 2000, 1990, 1980)
 
 @Composable
-private fun TitleGrid(state: VodBrowseState, portalUrl: String, memory: FocusMemory, onOpen: (Int, VodItem) -> Unit, isFavorite: (VodItem) -> Boolean, onOpenPicker: (Int) -> Unit) {
+private fun ColumnScope.TitleGrid(state: VodBrowseState, portalUrl: String, memory: FocusMemory, onOpen: (Int, VodItem) -> Unit, isFavorite: (VodItem) -> Boolean, onOpenPicker: (Int) -> Unit) {
     val paged = state.titles
     val gridState = state.gridState
     val scope = rememberCoroutineScope()

@@ -3,6 +3,7 @@ package io.github.ravindren_sm.cindercast.ui.screens
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -229,7 +230,7 @@ fun SportsScreen(
 }
 
 @Composable
-private fun LivePane(state: SportsState, loader: GuideLoader, playback: LivePlayback, nowSec: Long, memory: FocusMemory, onOpenChannel: (List<LiveChannel>, Int) -> Unit) {
+private fun ColumnScope.LivePane(state: SportsState, loader: GuideLoader, playback: LivePlayback, nowSec: Long, memory: FocusMemory, onOpenChannel: (List<LiveChannel>, Int) -> Unit) {
     val paged = state.channels
     val listState = state.listState
     LaunchedEffect(paged) {
@@ -279,7 +280,7 @@ private fun LivePane(state: SportsState, loader: GuideLoader, playback: LivePlay
 }
 
 @Composable
-private fun GamesPane(
+private fun ColumnScope.GamesPane(
     league: League,
     state: SportsState,
     allGenres: List<LiveGenre>,
@@ -454,7 +455,7 @@ private fun ownChannels(game: GameGroup, teamChannels: List<LiveChannel>): List<
  * Back returns to the games.
  */
 @Composable
-private fun GamePage(
+private fun ColumnScope.GamePage(
     game: GameGroup,
     teamChannels: List<LiveChannel>,
     state: SportsState,

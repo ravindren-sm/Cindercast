@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -612,7 +613,7 @@ fun LiveTvScreen(
 }
 
 @Composable
-private fun CustomGroupChannelList(
+private fun ColumnScope.CustomGroupChannelList(
     group: CustomChannelGroupEntity,
     groups: List<ChannelGroup>,
     listState: LazyListState,
@@ -667,7 +668,7 @@ private fun CustomGroupChannelList(
 }
 
 @Composable
-private fun ChannelList(
+private fun ColumnScope.ChannelList(
     state: LiveBrowseState,
     memory: FocusMemory,
     portalUrl: String,

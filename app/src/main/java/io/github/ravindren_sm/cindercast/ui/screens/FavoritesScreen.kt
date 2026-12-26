@@ -179,6 +179,7 @@ private fun TitleRow(
     onOpen: (FavoriteEntity) -> Unit, onRemove: (FavoriteEntity, Int) -> Unit,
 ) {
     if (items.isEmpty()) return
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Spacing.S2)) {
     Text(heading, style = Tokens.TitleMedium, color = Tokens.TextPrimary)
     LazyRow(modifier = Modifier.keepHorizontalFocus(memory, idOf(0)), horizontalArrangement = Arrangement.spacedBy(Spacing.S3), contentPadding = Spacing.CardRow) {
         itemsIndexed(items, key = { _, f -> f.refId }, contentType = { _, _ -> "fav-vod" }) { i, f ->
@@ -191,5 +192,6 @@ private fun TitleRow(
                 }
             }
         }
+    }
     }
 }

@@ -2,7 +2,11 @@ package io.github.ravindren_sm.cindercast.profiles
 
 import io.github.ravindren_sm.cindercast.data.HistoryRecorder
 import io.github.ravindren_sm.cindercast.data.PlayTarget
+import io.github.ravindren_sm.cindercast.data.ResumeKeys
+import io.github.ravindren_sm.cindercast.data.ResumePolicy
 import io.github.ravindren_sm.cindercast.data.ResumeStore
+import io.github.ravindren_sm.cindercast.provider.LiveChannel
+import io.github.ravindren_sm.cindercast.provider.PortalText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
@@ -26,6 +30,29 @@ class RoomHistoryRecorder(
                     io.github.ravindren_sm.cindercast.data.WatchTags.genresOf(target.genres),
                     io.github.ravindren_sm.cindercast.data.WatchTags.languagesOf("${target.historyTitle} ${target.languageText.orEmpty()}"),
                 ),
+            )
+        }
+    }
+
+    override fun recordLive(channel: LiveChannel, programmeName: String?) {
+        val profile = profileId()
+        if (profile <= 0L) return
+        val cmd = channel.cmd?.takeIf { it.isNotBlank() } ?: return
+        val cleanProg = programmeName?.let { PortalText.decodeEntities(it).trim() }?.takeIf { it.isNotEmpty() }
+        val chNum = channel.number.trim().takeIf { it.isNotEmpty() }?.let { "Ch $it" }
+        val subtitle = listOfNotNull(cleanProg, chNum).joinToString(" · ").ifEmpty { "Live TV" }
+        scope.launch {
+            repo.recordProgress(
+                profileId = profile,
+                resumeKey = ResumeKeys.live(channel.id),
+                kind = Kinds.CHANNEL,
+                titleId = channel.id,
+                title = channel.name,
+                subtitle = subtitle,
+                posterUri = channel.logo,
+                positionMs = ResumePolicy.MIN_MILLIS,
+                durationMs = 0L,
+                playCmd = cmd,
             )
         }
     }

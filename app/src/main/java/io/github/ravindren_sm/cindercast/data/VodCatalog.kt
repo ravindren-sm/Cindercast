@@ -143,10 +143,11 @@ class PlayTarget(
     override fun toString() = "PlayTarget(title=$title)"
 }
 
-/** Resume keys: a movie by its id; an episode by show, season and episode, so each remembers its own position. */
+/** Resume keys: a movie by its id; an episode by show, season and episode; a live channel by its id. */
 object ResumeKeys {
     fun movie(id: String) = id
     fun episode(showId: String, seasonId: String, episodeId: String) = "$showId/$seasonId/$episodeId"
+    fun live(channelId: String) = "live/$channelId"
 }
 
 /** Resolves a movie (or an episode's file) to a stream address with the portal's VOD create_link. */

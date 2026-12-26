@@ -39,9 +39,9 @@ android {
         // minSdk 25 keeps room for older Fire TV models; the test device is API 30.
         minSdk = 25
         targetSdk = 37
-        // 0.2.7 is code 207: minor x 100 + patch, the same rule as .github/workflows/release.yml.
-        versionCode = providers.gradleProperty("versionCode").orNull?.toIntOrNull() ?: 207
-        versionName = providers.gradleProperty("versionName").orNull ?: "0.2.7"
+        // 0.2.8 is code 208: minor x 100 + patch, the same rule as .github/workflows/release.yml.
+        versionCode = providers.gradleProperty("versionCode").orNull?.toIntOrNull() ?: 208
+        versionName = providers.gradleProperty("versionName").orNull ?: "0.2.8"
 
         // The device has no 64-bit ABI, so ship the 32-bit ABI only. Pass -Pemulator=true for an arm64 emulator build.
         ndk {

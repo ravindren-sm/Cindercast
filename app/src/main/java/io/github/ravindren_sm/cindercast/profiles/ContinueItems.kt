@@ -38,10 +38,21 @@ object ContinueItems {
         for (r in rows) {
             val cmd = r.playCmd ?: continue
             if (!seen.add(titleKey(r.kind, r.titleId))) continue
+            val isLive = r.kind == Kinds.CHANNEL
             out += ContinueTile(
                 r.resumeKey, r.kind, r.titleId, r.title, r.subtitle, r.posterUri, cmd,
-                if (r.completed) 1f else progress(r.positionMs, r.durationMs),
-                if (r.completed) "Watched" else timeLeft(r.positionMs, r.durationMs), r.positionMs, r.completed,
+                when {
+                    isLive -> 0f
+                    r.completed -> 1f
+                    else -> progress(r.positionMs, r.durationMs)
+                },
+                when {
+                    isLive -> "Live"
+                    r.completed -> "Watched"
+                    else -> timeLeft(r.positionMs, r.durationMs)
+                },
+                r.positionMs,
+                if (isLive) false else r.completed,
             )
             if (out.size >= max) break
         }

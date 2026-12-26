@@ -426,7 +426,8 @@ fun AppShell(
     val tileScope = rememberCoroutineScope()
     suspend fun loadTiles() {
         val (unfinished, finished) = withContext(Dispatchers.IO) { repo.continueWatching(profileId, 30) to repo.recentlyFinished(profileId, 30) }
-        val keep = ContinueItems.from(unfinished)
+        val filteredUnfinished = if (isKids) unfinished.filter { it.kind != Kinds.CHANNEL } else unfinished
+        val keep = ContinueItems.from(filteredUnfinished)
         continueTiles = keep
         lastFinishedForUpNext = finished
         // A show already under Continue watching is not repeated under Recently watched.
@@ -1042,7 +1043,9 @@ fun AppShell(
                     findVersions = searchCatalog::versionsOf,
                     onChannelChanged = { i ->
                         // Back should land on the channel being watched, with its row on screen.
-                        if (fromFavorites) {
+                        if (from == "homecw") {
+                            // Keep the original Continue watching tile focus id (mixed VOD + Live row).
+                        } else if (fromFavorites) {
                             stack = stack.withPreviousFocus(when (from) { "home" -> homeFavChannelFocusId(i); "search" -> searchChannelFocusId(i); "guide" -> guideRowFocusId(i); "sports" -> sportsRowFocusId(i); "homepin" -> homePinFocusId(stack.current.params["row"]?.toIntOrNull() ?: 0, i); "live" -> channelFocusId(i); else -> favChannelFocusId(i) })
                         } else {
                             stack = stack.withPreviousFocus(channelFocusId(i))
@@ -1060,6 +1063,7 @@ fun AppShell(
                     sleepTimer = sleepTimer,
                     isFavorite = favorites::isChannel,
                     onToggleFavorite = { ch -> favorites.toggleChannel(ch) },
+                    history = if (isKids) io.github.ravindren_sm.cindercast.data.NoHistory else recorder,
                 )
             }
         } else if (stack.current.route == Route.MULTI_VIEW) {
@@ -1267,10 +1271,27 @@ fun AppShell(
                     onOpenMovie = { tile, focusId -> openMovieForTile(tile, focusId ?: memory.focusedId) },
                     onPlayNow = { tile, focusId -> resumeTileDirect(tile, focusId ?: memory.focusedId) },
                     onResume = { tile ->
-                        if (tile.kind == "EPISODE" && !tile.completed && !tile.isUpNext) {
-                            openShowForTile(tile, memory.focusedId)
-                        } else {
-                            resumeTileDirect(tile, memory.focusedId)
+                        when {
+                            tile.kind == Kinds.CHANNEL -> {
+                                fun toLiveChannel(t: ContinueTile): LiveChannel {
+                                    liveState.channels.items.firstOrNull { it.id == t.titleId }?.let { return it }
+                                    searchCatalog.cachedChannels()?.firstOrNull { it.id == t.titleId }?.let { return it }
+                                    val chNum = Regex("""\bCh\s+(\d+)\b""").find(t.subtitle.orEmpty())?.groupValues?.get(1).orEmpty()
+                                    return LiveChannel(id = t.titleId, number = chNum, name = t.title, cmd = t.playCmd, logo = t.posterUri)
+                                }
+                                val liveTiles = continueTiles.orEmpty().filter { it.kind == Kinds.CHANNEL }
+                                val liveChannels = liveTiles.map(::toLiveChannel).ifEmpty { listOf(toLiveChannel(tile)) }
+                                val idx = liveTiles.indexOfFirst { it.titleId == tile.titleId }.coerceAtLeast(0)
+                                liveFallbackCandidates = emptyList()
+                                favPlayer = PagedChannels.fixed(liveChannels)
+                                openLivePlayer(mapOf("item" to "$idx", "src" to "fav", "from" to "homecw"))
+                            }
+                            tile.kind == "EPISODE" && !tile.completed && !tile.isUpNext -> {
+                                openShowForTile(tile, memory.focusedId)
+                            }
+                            else -> {
+                                resumeTileDirect(tile, memory.focusedId)
+                            }
                         }
                     },
                     onDoor = { route -> stack = stack.enterTab(route).let { s -> memory.focusedId?.let(s::withPreviousFocus) ?: s } },   // Back returns to the button used, not the tab

@@ -61,16 +61,20 @@ import androidx.media3.ui.PlayerView
 import androidx.tv.material3.Text
 import io.github.ravindren_sm.cindercast.data.ChannelVersions
 import io.github.ravindren_sm.cindercast.data.GuideLoader
+import io.github.ravindren_sm.cindercast.data.HistoryRecorder
+import io.github.ravindren_sm.cindercast.data.LiveInfo
 import io.github.ravindren_sm.cindercast.data.LiveMiniPlayerController
 import io.github.ravindren_sm.cindercast.data.LivePlayback
 import io.github.ravindren_sm.cindercast.data.LiveShift
 import io.github.ravindren_sm.cindercast.data.LiveZapper
 import io.github.ravindren_sm.cindercast.data.MiniListWindow
+import io.github.ravindren_sm.cindercast.data.NoHistory
 import io.github.ravindren_sm.cindercast.data.PagedChannels
 import io.github.ravindren_sm.cindercast.data.PlaybackMessages
 import io.github.ravindren_sm.cindercast.data.PlaybackRecovery
 import io.github.ravindren_sm.cindercast.data.PlayerHooks
 import io.github.ravindren_sm.cindercast.data.ReserveHold
+import io.github.ravindren_sm.cindercast.data.ResumePolicy
 import io.github.ravindren_sm.cindercast.data.SleepTimerController
 import io.github.ravindren_sm.cindercast.data.SleepTimerPreset
 import io.github.ravindren_sm.cindercast.data.StreamFallbackController
@@ -240,6 +244,7 @@ fun LivePlayerScreen(
     sleepTimer: SleepTimerController? = null,
     isFavorite: ((LiveChannel) -> Boolean)? = null,
     onToggleFavorite: ((LiveChannel) -> Unit)? = null,
+    history: HistoryRecorder = NoHistory,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -593,6 +598,31 @@ fun LivePlayerScreen(
         if (guideData?.first != channel.id) delay(700)
         val list = withContext(Dispatchers.IO) { guide.load(channel) }
         guideData = if (list != null) channel.id to list else guideData?.takeIf { it.first == channel.id }
+    }
+
+    // Record Live TV channels in Home's Continue watching after 15 s of steady playback (avoids zap clutter).
+    var liveRecordedForId by remember(channel?.id) { mutableStateOf<String?>(null) }
+    var liveRecordedProg by remember(channel?.id) { mutableStateOf<String?>(null) }
+    val currentProgName = remember(channel?.id, guideData, nowSec) {
+        val ch = channel ?: return@remember null
+        LiveInfo.nowNext(guideData?.takeIf { it.first == ch.id }?.second, ch.name, nowSec)?.now?.name
+    }
+    LaunchedEffect(channel?.id, playbackState is LivePlaybackState.Playing, hadPlayed, paused) {
+        val ch = channel ?: return@LaunchedEffect
+        if (playbackState !is LivePlaybackState.Playing || !hadPlayed || paused || liveRecordedForId == ch.id) return@LaunchedEffect
+        delay(ResumePolicy.MIN_MILLIS)
+        if (playbackState is LivePlaybackState.Playing && !paused) {
+            history.recordLive(ch, currentProgName)
+            liveRecordedForId = ch.id
+            liveRecordedProg = currentProgName
+        }
+    }
+    LaunchedEffect(channel?.id, liveRecordedForId, currentProgName) {
+        val ch = channel ?: return@LaunchedEffect
+        if (liveRecordedForId == ch.id && currentProgName != null && currentProgName != liveRecordedProg) {
+            liveRecordedProg = currentProgName
+            history.recordLive(ch, currentProgName)
+        }
     }
 
     fun go(i: Int) {
