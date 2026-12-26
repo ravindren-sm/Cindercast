@@ -20,4 +20,14 @@ class ChannelVersionsTest {
         val bare = ch("3", "4K")
         assertEquals(listOf("3"), ChannelVersions.of(bare, listOf(bare, ch("4", "HD"))).map { it.id })
     }
+
+    @Test fun `RAW and BACKUP variants share the same channel key and are returned together`() {
+        val hd = ch("1", "US| FOX HD", "10")
+        val raw = ch("2", "US| FOX (RAW)", "11")
+        val backup = ch("3", "US| FOX BACKUP", "12")
+        val other = ch("4", "US| FOX 5 NY HD", "13")
+        assertEquals(ChannelVersions.key(hd.name), ChannelVersions.key(raw.name))
+        assertEquals(ChannelVersions.key(hd.name), ChannelVersions.key(backup.name))
+        assertEquals(listOf("1", "2", "3"), ChannelVersions.of(hd, listOf(backup, other, hd, raw)).map { it.id })
+    }
 }

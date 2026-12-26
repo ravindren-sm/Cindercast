@@ -59,7 +59,10 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import androidx.tv.material3.Text
+import io.github.ravindren_sm.cindercast.data.AppDiagnostics
 import io.github.ravindren_sm.cindercast.data.ChannelVersions
+import io.github.ravindren_sm.cindercast.data.DiagCategory
+import io.github.ravindren_sm.cindercast.data.FreezeAction
 import io.github.ravindren_sm.cindercast.data.GuideLoader
 import io.github.ravindren_sm.cindercast.data.HistoryRecorder
 import io.github.ravindren_sm.cindercast.data.LiveInfo
@@ -83,6 +86,7 @@ import io.github.ravindren_sm.cindercast.data.StreamLink
 import io.github.ravindren_sm.cindercast.data.TrackMatcher
 import io.github.ravindren_sm.cindercast.data.TrackPrefKey
 import io.github.ravindren_sm.cindercast.data.TrackPreferencesStore
+import io.github.ravindren_sm.cindercast.data.VideoFreezeWatchdog
 import io.github.ravindren_sm.cindercast.data.VideoZoomMode
 import io.github.ravindren_sm.cindercast.data.ZapResult
 import io.github.ravindren_sm.cindercast.provider.EpgProgramme
@@ -126,7 +130,7 @@ private val streamClient: OkHttpClient by lazy {
 
 /** The player's own HTTP identity, on the shared client, with the debug hooks attached (none in release). */
 @androidx.annotation.OptIn(UnstableApi::class)
-internal fun createStreamPlayer(context: Context, preview: Boolean = false): ExoPlayer {
+internal fun createStreamPlayer(context: Context, preview: Boolean = false, tunneling: Boolean = !preview): ExoPlayer {
     val client = streamClient
     val dataSource = OkHttpDataSource.Factory(client).setUserAgent("AndroidXMedia3/${MediaLibraryInfo.VERSION}")
     // Hardware-accelerated decode tuned for Fire TV Stick 4K 2nd Gen (MT8696D / Fire OS 8 API 30):
@@ -139,11 +143,12 @@ internal fun createStreamPlayer(context: Context, preview: Boolean = false): Exo
                 forceEnableMediaCodecAsynchronousQueueing()
             }
         }
-    // Full-screen players enable hardware tunneled playback (falls back cleanly when unsupported); preview / 2-up Multi-view
-    // players stay non-tunneled and cap adaptive renditions at 960x540 so two simultaneous panes never contend for one tunnel.
+    // Live IPTV disables tunneled playback to prevent MediaTek MT8696D OMX decoder wedges on dirty live PTS/ad-splice
+    // discontinuities, while full-screen VOD keeps tunneling enabled. Preview / 2-up Multi-view players stay non-tunneled
+    // and cap adaptive renditions at 960x540 so two simultaneous panes never contend for one tunnel.
     val trackSelector = androidx.media3.exoplayer.trackselection.DefaultTrackSelector(context).apply {
         parameters = buildUponParameters()
-            .setTunnelingEnabled(!preview)
+            .setTunnelingEnabled(tunneling)
             .apply { if (preview) setMaxVideoSize(960, 540) }
             .build()
     }
@@ -241,6 +246,7 @@ fun LivePlayerScreen(
     trackPrefs: TrackPreferencesStore? = null,
     healthRegistry: StreamHealthRegistry? = null,
     fallbackCandidates: List<LiveChannel> = emptyList(),
+    sameEventFallback: Boolean = false,
     sleepTimer: SleepTimerController? = null,
     isFavorite: ((LiveChannel) -> Boolean)? = null,
     onToggleFavorite: ((LiveChannel) -> Unit)? = null,
@@ -274,16 +280,20 @@ fun LivePlayerScreen(
     var currentStreamUrl by remember { mutableStateOf(claimed?.streamUrl) }
     var handedOffToMini by remember { mutableStateOf(false) }
 
-    // Automatic alternate-stream fallback controller scoped strictly to the current baseChannel.
+    // Automatic alternate-stream fallback controller scoped to the current baseChannel (or all feeds of the same game when sameEventFallback is true).
     var retryGeneration by remember { mutableIntStateOf(0) }
-    val scopedFallbackCandidates = remember(baseChannel?.id, baseChannel?.name, fallbackCandidates) {
+    val scopedFallbackCandidates = remember(baseChannel?.id, baseChannel?.name, fallbackCandidates, sameEventFallback) {
         val base = baseChannel ?: return@remember emptyList()
-        val baseKey = ChannelVersions.key(base.name)
-        fallbackCandidates.filter { cand ->
-            if (baseKey.isNotEmpty()) {
-                ChannelVersions.key(cand.name) == baseKey
-            } else {
-                cand.id == base.id
+        if (sameEventFallback && fallbackCandidates.any { it.id == base.id }) {
+            fallbackCandidates
+        } else {
+            val baseKey = ChannelVersions.key(base.name)
+            fallbackCandidates.filter { cand ->
+                if (baseKey.isNotEmpty()) {
+                    ChannelVersions.key(cand.name) == baseKey
+                } else {
+                    cand.id == base.id
+                }
             }
         }
     }
@@ -302,8 +312,9 @@ fun LivePlayerScreen(
     var zapped by remember { mutableStateOf(false) }
     var typed by remember { mutableStateOf("") }
     var notice: String? by remember { mutableStateOf(null) }
-    val player = remember { claimed?.player ?: createStreamPlayer(context) }
+    val player = remember { claimed?.player ?: createStreamPlayer(context, tunneling = false) }
     val recovery = remember { PlaybackRecovery() }
+    val freezeWatchdog = remember { VideoFreezeWatchdog() }
     // The pending automatic restart after a stream error, cancelled when the channel changes or the viewer retries, so a
     // restart meant for the old stream never lands on the new one.
     val recoveryJob = remember { arrayOfNulls<Job>(1) }
@@ -506,6 +517,46 @@ fun LivePlayerScreen(
         }
     }
 
+    // Video-freeze watchdog: catches a wedged decoder where audio position advances while rendered video frames stay flat.
+    LaunchedEffect(player, channel?.id, playbackState, buffering, paused, tracks) {
+        val ch = channel ?: return@LaunchedEffect
+        val hasVideo = tracks.isTypeSelected(C.TRACK_TYPE_VIDEO)
+        if (playbackState !is LivePlaybackState.Playing || buffering || paused || !hasVideo) {
+            freezeWatchdog.resetProgress()
+            return@LaunchedEffect
+        }
+        freezeWatchdog.resetProgress()
+        while (playbackState is LivePlaybackState.Playing && !buffering && !paused) {
+            delay(1_000L)
+            val counters = player.videoDecoderCounters
+            counters?.ensureUpdated()
+            val rendered = counters?.renderedOutputBufferCount?.toLong() ?: -1L
+            when (freezeWatchdog.sample(rendered, player.currentPosition, android.os.SystemClock.elapsedRealtime())) {
+                FreezeAction.NONE -> {}
+                FreezeAction.RECOVER -> {
+                    AppDiagnostics.log(DiagCategory.PLAYBACK, "live video freeze recover")
+                    notice = "Video froze — refreshing stream…"
+                    playbackState = LivePlaybackState.Recovering
+                    player.stop()
+                    val url = currentStreamUrl
+                    if (url != null) {
+                        player.setMediaItem(steadyLiveItem(url))
+                        player.prepare()
+                        player.playWhenReady = true
+                    } else {
+                        attempt++
+                    }
+                    break
+                }
+                FreezeAction.FALLBACK -> {
+                    AppDiagnostics.log(DiagCategory.PLAYBACK, "live video freeze fallback")
+                    triggerFallback(ch, "Video froze on this feed.")
+                    break
+                }
+            }
+        }
+    }
+
     // Apply per-channel audio & subtitle preference once per media item when tracks first arrive.
     val trackKey = channel?.let(TrackPrefKey::channelKey)
     var trackPrefApplied by remember(channel?.id, attempt) { mutableStateOf(false) }
@@ -539,6 +590,7 @@ fun LivePlayerScreen(
         pendingClaimedRestore = false
         playbackState = LivePlaybackState.Resolving
         recovery.reset()
+        freezeWatchdog.resetForNewStream()
         player.stop()
         hadPlayed = false
         currentStreamUrl = null
@@ -821,7 +873,12 @@ fun LivePlayerScreen(
         if ((overlayVisible || paused) && channel != null && overlay == PlayerOverlay.None) {
             Column(Modifier.align(Alignment.TopStart).padding(Spacing.SafeHorizontal, Spacing.SafeVertical)) {
                 if (overlayVisible) Text(
-                    "Left: channels  ·  Right: quality & stalls  ·  Up / Down: change channel  ·  Menu: tracks, timer & views", style = Tokens.Body, color = Tokens.TextSecondary,
+                    if (sameEventFallback) {
+                        "Left: game feeds  ·  Right: quality & stalls  ·  Up / Down: change channel  ·  Menu: tracks, timer & views"
+                    } else {
+                        "Left: channels  ·  Right: quality & stalls  ·  Up / Down: change channel  ·  Menu: tracks, timer & views"
+                    },
+                    style = Tokens.Body, color = Tokens.TextSecondary,
                     modifier = Modifier.background(Tokens.BgCanvas.copy(alpha = 0.7f)).padding(Spacing.S1),
                 )
                 val isHolding = playbackState is LivePlaybackState.HoldingReserve

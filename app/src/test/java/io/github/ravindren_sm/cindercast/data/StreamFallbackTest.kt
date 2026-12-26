@@ -62,4 +62,38 @@ class StreamFallbackTest {
         assertFalse(StreamFallbackController.isTerminalHttpStatus(200))
         assertFalse(StreamFallbackController.isTerminalHttpStatus(null))
     }
+
+    @Test fun `VideoFreezeWatchdog recovers on first freeze, falls back on repeat within window, and ignores joint stalls`() {
+        val w = VideoFreezeWatchdog(freezeTimeoutMs = 8_000L, recoveryWindowMs = 120_000L)
+
+        // Normal playback: both frames and position advance.
+        assertEquals(FreezeAction.NONE, w.sample(renderedFrames = 10, positionMs = 1_000, nowMs = 1_000))
+        assertEquals(FreezeAction.NONE, w.sample(renderedFrames = 40, positionMs = 2_000, nowMs = 2_000))
+
+        // Both audio position and rendered frames stop -> not a decoder freeze (left to buffering watchdog).
+        assertEquals(FreezeAction.NONE, w.sample(renderedFrames = 40, positionMs = 2_000, nowMs = 12_000))
+
+        // Frames stay flat while audio position advances: < 8s is NONE, >= 8s triggers RECOVER.
+        assertEquals(FreezeAction.NONE, w.sample(renderedFrames = 40, positionMs = 3_000, nowMs = 13_000))
+        assertEquals(FreezeAction.NONE, w.sample(renderedFrames = 40, positionMs = 10_000, nowMs = 20_000))
+        assertEquals(FreezeAction.RECOVER, w.sample(renderedFrames = 40, positionMs = 11_000, nowMs = 21_000))
+
+        // resetProgress preserves the recent-recovery timestamp, so a repeat freeze within 120s escalates to FALLBACK.
+        w.resetProgress()
+        assertEquals(FreezeAction.NONE, w.sample(renderedFrames = 50, positionMs = 20_000, nowMs = 30_000))
+        assertEquals(FreezeAction.NONE, w.sample(renderedFrames = 50, positionMs = 21_000, nowMs = 31_000))
+        assertEquals(FreezeAction.FALLBACK, w.sample(renderedFrames = 50, positionMs = 29_000, nowMs = 39_000))
+
+        // After the recovery window expires (> 120s from recovery at 21_000), a new freeze recovers again.
+        w.resetProgress()
+        assertEquals(FreezeAction.NONE, w.sample(renderedFrames = 60, positionMs = 140_000, nowMs = 150_000))
+        assertEquals(FreezeAction.NONE, w.sample(renderedFrames = 60, positionMs = 141_000, nowMs = 151_000))
+        assertEquals(FreezeAction.RECOVER, w.sample(renderedFrames = 60, positionMs = 149_000, nowMs = 159_000))
+
+        // resetForNewStream clears the recovery timestamp so the next freeze starts with RECOVER.
+        w.resetForNewStream()
+        assertEquals(FreezeAction.NONE, w.sample(renderedFrames = 1, positionMs = 1_000, nowMs = 160_000))
+        assertEquals(FreezeAction.NONE, w.sample(renderedFrames = 1, positionMs = 2_000, nowMs = 161_000))
+        assertEquals(FreezeAction.RECOVER, w.sample(renderedFrames = 1, positionMs = 10_000, nowMs = 169_000))
+    }
 }

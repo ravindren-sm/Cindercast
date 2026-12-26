@@ -352,6 +352,46 @@ class ChallengerR1R2UiTest {
     }
 
     @Test
+    fun `LivePlayerScreen falls back across distinct regional FOX feeds when sameEventFallback is true`() {
+        val linkRequests = CopyOnWriteArrayList<String>()
+        val foxLa = LiveChannel("30", "30", "US: FOX 11 LA FHD", "ffmpeg http://127.0.0.1/foxla")
+        val foxNy = LiveChannel("31", "31", "US: FOX 5 NY HD", "ffmpeg http://127.0.0.1/foxny")
+
+        val session = startPortal { req ->
+            val url = req.requestUrl!!
+            if (url.queryParameter("action") == "create_link") {
+                val cmd = url.queryParameter("cmd").orEmpty()
+                linkRequests += cmd
+                if (cmd.contains("foxla")) {
+                    MockResponse().setResponseCode(200).setBody("""{"js":{"cmd":"","error":"nothing_to_play"}}""")
+                } else {
+                    MockResponse().setResponseCode(200).setBody("""{"js":{"cmd":"ffmpeg http://127.0.0.1:9999/foxny.m3u8","error":""}}""")
+                }
+            } else {
+                MockResponse().setResponseCode(404)
+            }
+        }
+
+        rule.setContent {
+            CindercastTheme {
+                LivePlayerScreen(
+                    channels = PagedChannels.fixed(listOf(foxLa, foxNy)),
+                    startIndex = 0,
+                    playback = LivePlayback(session),
+                    memory = FocusMemory(),
+                    onChannelChanged = {},
+                    fallbackCandidates = listOf(foxLa, foxNy),
+                    sameEventFallback = true,
+                )
+            }
+        }
+
+        rule.waitUntil(5_000) { linkRequests.any { it.contains("foxny") } }
+        assertTrue("Expected FOX 11 LA to be tried first ($linkRequests)", linkRequests.any { it.contains("foxla") })
+        assertTrue("Expected fallback to FOX 5 NY ($linkRequests)", linkRequests.any { it.contains("foxny") })
+    }
+
+    @Test
     fun `FavoritesState removeChannelGroup removes all feeds and LiveTvScreen Menu removes all feeds of collapsed group`() {
         val profile = runBlocking { repo.create("User", 0, isKids = false) }
         val job = SupervisorJob()

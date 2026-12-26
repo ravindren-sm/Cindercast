@@ -383,6 +383,7 @@ fun AppShell(
     var multiViewLeft: LiveChannel? by remember(portalEpoch) { mutableStateOf(null) }
     var multiViewChannels: List<LiveChannel> by remember(portalEpoch) { mutableStateOf(emptyList()) }
     var liveFallbackCandidates: List<LiveChannel> by remember(portalEpoch) { mutableStateOf(emptyList()) }
+    var liveFallbackSameEvent: Boolean by remember(portalEpoch) { mutableStateOf(false) }
     var catchUpTarget: PlayTarget? by remember(portalEpoch) { mutableStateOf(null) }
     var reminders by remember { mutableStateOf<List<SportsReminderEntity>>(emptyList()) }
     var dueReminder by remember { mutableStateOf<SportsReminderEntity?>(null) }
@@ -1060,6 +1061,7 @@ fun AppShell(
                     trackPrefs = trackPrefs,
                     healthRegistry = healthRegistry,
                     fallbackCandidates = liveFallbackCandidates,
+                    sameEventFallback = liveFallbackSameEvent,
                     sleepTimer = sleepTimer,
                     isFavorite = favorites::isChannel,
                     onToggleFavorite = { ch -> favorites.toggleChannel(ch) },
@@ -1244,6 +1246,7 @@ fun AppShell(
                     },
                     onOpenPinnedChannel = { r, list, i ->
                         liveFallbackCandidates = emptyList()
+                        liveFallbackSameEvent = false
                         favPlayer = PagedChannels.fixed(list)
                         openLivePlayer(mapOf("item" to "$i", "src" to "fav", "from" to "homepin", "row" to "$r"))
                     },
@@ -1251,6 +1254,7 @@ fun AppShell(
                     onRemoveFavoriteChannel = { f -> favorites.toggle(f.kind, f.refId, f.name, f.posterUri, f) },
                     onOpenFavoriteChannel = { i ->
                         liveFallbackCandidates = emptyList()
+                        liveFallbackSameEvent = false
                         favPlayer = PagedChannels.fixed(favorites.channels().map(FavoriteItems::toChannel))
                         openLivePlayer(mapOf("item" to "$i", "src" to "fav", "from" to "home"))
                     },
@@ -1283,6 +1287,7 @@ fun AppShell(
                                 val liveChannels = liveTiles.map(::toLiveChannel).ifEmpty { listOf(toLiveChannel(tile)) }
                                 val idx = liveTiles.indexOfFirst { it.titleId == tile.titleId }.coerceAtLeast(0)
                                 liveFallbackCandidates = emptyList()
+                                liveFallbackSameEvent = false
                                 favPlayer = PagedChannels.fixed(liveChannels)
                                 openLivePlayer(mapOf("item" to "$idx", "src" to "fav", "from" to "homecw"))
                             }
@@ -1304,6 +1309,7 @@ fun AppShell(
                     pinnedCustomGroups = pinnedCustomGroups,
                     onOpenCustomGroupChannel = { _, list, i ->
                         liveFallbackCandidates = emptyList()
+                        liveFallbackSameEvent = false
                         favPlayer = PagedChannels.fixed(list)
                         openLivePlayer(mapOf("item" to "$i", "src" to "fav", "from" to "home"))
                     },
@@ -1421,11 +1427,13 @@ fun AppShell(
                     healthRegistry = healthRegistry,
                     onOpenChannel = { i ->
                         liveFallbackCandidates = emptyList()
+                        liveFallbackSameEvent = false
                         favPlayer = PagedChannels.fixed(favorites.channels().map(FavoriteItems::toChannel))
                         openLivePlayer(mapOf("item" to "$i", "src" to "fav", "from" to "tab"))
                     },
                     onOpenChannelGroup = { group, groups, i ->
                         liveFallbackCandidates = group.feeds
+                        liveFallbackSameEvent = false
                         favPlayer = PagedChannels.fixed(groups.map { it.best })
                         openLivePlayer(mapOf("item" to "$i", "src" to "fav", "from" to "tab"))
                     },
@@ -1581,6 +1589,13 @@ fun AppShell(
                     hiddenCategoryIds = hiddenLiveIds + allHiddenVodIds,
                     onOpenChannel = { list, i ->
                         liveFallbackCandidates = emptyList()
+                        liveFallbackSameEvent = false
+                        favPlayer = PagedChannels.fixed(list)
+                        openLivePlayer(mapOf("item" to "$i", "src" to "fav", "from" to "sports"))
+                    },
+                    onOpenGameChannel = { list, i ->
+                        liveFallbackCandidates = list
+                        liveFallbackSameEvent = true
                         favPlayer = PagedChannels.fixed(list)
                         openLivePlayer(mapOf("item" to "$i", "src" to "fav", "from" to "sports"))
                     },
@@ -1607,6 +1622,7 @@ fun AppShell(
                     },
                     onOpenChannel = { list, i ->
                         liveFallbackCandidates = emptyList()
+                        liveFallbackSameEvent = false
                         favPlayer = PagedChannels.fixed(list)
                         openLivePlayer(mapOf("item" to "$i", "src" to "fav", "from" to "guide"))
                     },
@@ -1632,6 +1648,7 @@ fun AppShell(
                     isKids = isKids,
                     onOpenChannel = { feeds ->
                         liveFallbackCandidates = feeds
+                        liveFallbackSameEvent = false
                         favPlayer = PagedChannels.fixed(feeds)
                         openLivePlayer(mapOf("item" to "0", "src" to "fav", "from" to "search"))
                     },
@@ -1651,6 +1668,7 @@ fun AppShell(
                             null -> { searchState.query = sug.text; searchState.submitTick++ }
                             is SuggestionTarget.Channel -> {
                                 liveFallbackCandidates = t.feeds
+                                liveFallbackSameEvent = false
                                 favPlayer = PagedChannels.fixed(t.feeds)
                                 openLivePlayer(mapOf("item" to "0", "src" to "fav", "from" to "search"))
                             }
@@ -1696,10 +1714,12 @@ fun AppShell(
                     healthRegistry = healthRegistry,
                     onOpenChannel = { index, _ ->
                         liveFallbackCandidates = emptyList()
+                        liveFallbackSameEvent = false
                         openLivePlayer(mapOf("item" to "$index"))
                     },
                     onOpenChannelGroup = { group, groups, index ->
                         liveFallbackCandidates = group.feeds
+                        liveFallbackSameEvent = false
                         favPlayer = PagedChannels.fixed(groups.map { it.best })
                         openLivePlayer(mapOf("item" to "$index", "src" to "fav", "from" to "live"))
                     },
@@ -1732,6 +1752,7 @@ fun AppShell(
                         val idx = miniPlayer.sourceIndex.takeIf { it in list.indices } ?: 0
                         if (list.isNotEmpty()) {
                             liveFallbackCandidates = emptyList()
+                            liveFallbackSameEvent = false
                             favPlayer = PagedChannels.fixed(list)
                             val from = if (stack.current.route == Route.TV_GUIDE) "guide" else "live"
                             openLivePlayer(
@@ -1921,6 +1942,7 @@ fun AppShell(
                     }
                     val ch = SportsReminderLogic.toLiveChannel(r)
                     liveFallbackCandidates = emptyList()
+                    liveFallbackSameEvent = false
                     favPlayer = PagedChannels.fixed(listOf(ch))
                     openLivePlayer(mapOf("item" to "0", "src" to "fav", "from" to "sports"))
                 },

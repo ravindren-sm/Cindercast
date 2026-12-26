@@ -153,6 +153,7 @@ fun SportsScreen(
     connected: Boolean,
     memory: FocusMemory,
     onOpenChannel: (channels: List<LiveChannel>, index: Int) -> Unit,
+    onOpenGameChannel: ((channels: List<LiveChannel>, index: Int) -> Unit)? = null,
     onOpenOnDemand: (SportsEntry.OnDemand) -> Unit,
     reminderIds: Set<String> = emptySet(),
     onToggleReminder: (LiveChannel, EpgProgramme) -> Unit = { _, _ -> },
@@ -220,7 +221,7 @@ fun SportsScreen(
             when (entry) {
                 is SportsEntry.Games -> GamesPane(
                     entry.league, state, visibleGenres, connected, nowSec, memory, playback,
-                    reminderIds, onToggleReminder, onOpenChannel,
+                    reminderIds, onToggleReminder, onOpenChannel, onOpenGameChannel ?: onOpenChannel,
                 )
                 is SportsEntry.Live -> LivePane(state, loader, playback, nowSec, memory, onOpenChannel)
                 is SportsEntry.OnDemand -> Unit
@@ -291,6 +292,7 @@ private fun ColumnScope.GamesPane(
     reminderIds: Set<String>,
     onToggleReminder: (LiveChannel, EpgProgramme) -> Unit,
     onOpenChannel: (List<LiveChannel>, Int) -> Unit,
+    onOpenGameChannel: (List<LiveChannel>, Int) -> Unit,
 ) {
     val search = state.games
     var more by remember { mutableIntStateOf(0) }
@@ -324,7 +326,7 @@ private fun ColumnScope.GamesPane(
     val scope = rememberCoroutineScope()
     val open = games.firstOrNull { it.key == state.openGame }
     if (open != null) {
-        GamePage(open, teams, state, nowSec, memory, playback, reminderIds, onToggleReminder, onOpenChannel) {
+        GamePage(open, teams, state, nowSec, memory, playback, reminderIds, onToggleReminder, onOpenGameChannel) {
             val row = games.indexOfFirst { it.key == open.key }.coerceAtLeast(0)
             state.openGame = null
             scope.launch { androidx.compose.runtime.withFrameNanos { }; androidx.compose.runtime.withFrameNanos { }; memory.tryFocus(sportsRowFocusId(row)) }

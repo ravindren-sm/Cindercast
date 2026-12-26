@@ -68,3 +68,73 @@ class PlaybackRecovery(
         )
     }
 }
+
+/** Action returned by [VideoFreezeWatchdog.sample] when video frames stop advancing while audio continues. */
+enum class FreezeAction { NONE, RECOVER, FALLBACK }
+
+/**
+ * Detects a wedged video decoder where audio playback position keeps advancing while rendered video
+ * frames stay flat. On the first confirmed freeze, asks to [FreezeAction.RECOVER] (reset decoder on
+ * the same stream); if another freeze occurs within [recoveryWindowMs], escalates to [FreezeAction.FALLBACK].
+ */
+class VideoFreezeWatchdog(
+    private val freezeTimeoutMs: Long = FREEZE_TIMEOUT_MS,
+    private val recoveryWindowMs: Long = RECOVERY_WINDOW_MS,
+) {
+    private var lastRenderedFrames: Long = -1L
+    private var lastPositionMs: Long = -1L
+    private var frozenSinceMs: Long = -1L
+    private var lastRecoveryAtMs: Long = -1L
+
+    /** Clears all state, including the recent-recovery window (use when switching channels or feeds). */
+    fun resetForNewStream() {
+        lastRenderedFrames = -1L
+        lastPositionMs = -1L
+        frozenSinceMs = -1L
+        lastRecoveryAtMs = -1L
+    }
+
+    /** Clears frame/position progress while keeping the recent-recovery timestamp (use across pauses/buffering). */
+    fun resetProgress() {
+        lastRenderedFrames = -1L
+        lastPositionMs = -1L
+        frozenSinceMs = -1L
+    }
+
+    fun sample(renderedFrames: Long, positionMs: Long, nowMs: Long): FreezeAction {
+        if (renderedFrames < 0L) {
+            resetProgress()
+            return FreezeAction.NONE
+        }
+        if (lastRenderedFrames < 0L || renderedFrames != lastRenderedFrames) {
+            lastRenderedFrames = renderedFrames
+            lastPositionMs = positionMs
+            frozenSinceMs = -1L
+            return FreezeAction.NONE
+        }
+        val positionMoved = positionMs > lastPositionMs
+        lastPositionMs = positionMs
+        if (!positionMoved) {
+            frozenSinceMs = -1L
+            return FreezeAction.NONE
+        }
+        if (frozenSinceMs < 0L) {
+            frozenSinceMs = nowMs
+            return FreezeAction.NONE
+        }
+        if (nowMs - frozenSinceMs < freezeTimeoutMs) return FreezeAction.NONE
+
+        frozenSinceMs = -1L
+        return if (lastRecoveryAtMs >= 0L && (nowMs - lastRecoveryAtMs) <= recoveryWindowMs) {
+            FreezeAction.FALLBACK
+        } else {
+            lastRecoveryAtMs = nowMs
+            FreezeAction.RECOVER
+        }
+    }
+
+    companion object {
+        const val FREEZE_TIMEOUT_MS = 8_000L
+        const val RECOVERY_WINDOW_MS = 120_000L
+    }
+}

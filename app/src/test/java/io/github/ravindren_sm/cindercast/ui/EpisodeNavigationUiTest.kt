@@ -503,8 +503,11 @@ class EpisodeNavigationUiTest {
         rule.waitUntil(3_000) {
             rule.onAllNodesWithText("Season 2").fetchSemanticsNodes().isNotEmpty()
         }
+        rule.waitUntil(3_000) {
+            rule.onAllNodesWithText("Episode 1 - Spark").fetchSemanticsNodes().isNotEmpty()
+        }
         // Wait for VodEpisodesOverlay's initial episode-focus effect to settle before moving focus to Season 2.
-        rule.waitUntil(3_000) { memory.focusedId == vodOverlayEpisodeId(1) }
+        rule.waitUntil(5_000) { memory.focusedId == vodOverlayEpisodeId(1) }
         rule.runOnUiThread { memory.tryFocus(vodOverlaySeasonId(1)) }
         rule.waitUntil(3_000) { memory.focusedId == vodOverlaySeasonId(1) }
         rule.onNodeWithTag(vodOverlaySeasonId(1)).assertIsFocused()

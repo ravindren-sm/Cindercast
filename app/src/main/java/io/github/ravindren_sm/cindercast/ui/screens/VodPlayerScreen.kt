@@ -1049,10 +1049,16 @@ private fun VodEpisodesOverlay(
         val curIdx = if (selectedSeason?.id == currentSeasonId) {
             eps.indexOfFirst { it.id == currentEpisodeId }.coerceAtLeast(0)
         } else 0
-        focusedInitialEpisode = true
         episodeListState.scrollToItem((curIdx - 2).coerceAtLeast(0))
-        withFrameNanos { }
-        memory.tryFocus(vodOverlayEpisodeId(curIdx))
+        val targetId = vodOverlayEpisodeId(curIdx)
+        repeat(10) {
+            withFrameNanos { }
+            if (memory.tryFocus(targetId)) {
+                focusedInitialEpisode = true
+                return@LaunchedEffect
+            }
+        }
+        focusedInitialEpisode = true
     }
 
     LaunchedEffect(Unit) {

@@ -9,7 +9,7 @@ import io.github.ravindren_sm.cindercast.provider.PortalText
  */
 object ChannelVersions {
     private val QUALITY = Regex(
-        "(?<![A-Za-z0-9])(4K|UHD|FULL\\s?HD|FHD|HD|SD|HEVC|H\\.?265|2160[pi]|1080[pi]|720p|576p|480p|(50|60)\\s?FPS)(?![A-Za-z0-9+])",
+        "(?<![A-Za-z0-9])(4K|UHD|FULL\\s?HD|FHD|HD|SD|HEVC|H\\.?265|RAW|BACKUP|2160[pi]|1080[pi]|720p|576p|480p|(50|60)\\s?FPS)(?![A-Za-z0-9+])",
         RegexOption.IGNORE_CASE,
     )
     private val OTHER = Regex("[^\\p{L}\\p{N}+&]+")
