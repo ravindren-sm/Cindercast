@@ -126,7 +126,7 @@ jobs:
           PY
           chmod 600 "$PROPS_PATH"
 
-          export OPENSTREAM_RELEASE_PROPS="$PROPS_PATH"
+          export CINDERCAST_RELEASE_PROPS="$PROPS_PATH"
           ./gradlew :app:assembleRelease -PversionName="$VERSION_NAME" -PversionCode="$VERSION_CODE" --no-daemon --stacktrace
 
       - name: Verify signature and stage release assets

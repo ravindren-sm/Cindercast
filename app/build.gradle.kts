@@ -26,7 +26,7 @@ composeCompiler {
 }
 
 android {
-    namespace = "io.github.ravindren_sm.openstream"
+    namespace = "io.github.ravindren_sm.cindercast"
     // The installed platform is android-37.0 (minor 0). Ask AGP for that exact release.
     compileSdk {
         version = release(37) {
@@ -39,9 +39,9 @@ android {
         // minSdk 25 keeps room for older Fire TV models; the test device is API 30.
         minSdk = 25
         targetSdk = 37
-        // 0.2.6 is code 206: minor x 100 + patch, the same rule as .github/workflows/release.yml.
-        versionCode = providers.gradleProperty("versionCode").orNull?.toIntOrNull() ?: 206
-        versionName = providers.gradleProperty("versionName").orNull ?: "0.2.6"
+        // 0.2.7 is code 207: minor x 100 + patch, the same rule as .github/workflows/release.yml.
+        versionCode = providers.gradleProperty("versionCode").orNull?.toIntOrNull() ?: 207
+        versionName = providers.gradleProperty("versionName").orNull ?: "0.2.7"
 
         // The device has no 64-bit ABI, so ship the 32-bit ABI only. Pass -Pemulator=true for an arm64 emulator build.
         ndk {
@@ -54,7 +54,7 @@ android {
     // Without that file the release build is produced unsigned, so a fresh clone still builds. Never commit the key. Losing it means
     // every installed copy has to be uninstalled before an update can be installed.
     val releaseProps = Properties().apply {
-        val path = System.getenv("OPENSTREAM_RELEASE_PROPS") ?: "${System.getProperty("user.home")}/.config/firetv-iptv/release/release.properties"
+        val path = System.getenv("CINDERCAST_RELEASE_PROPS") ?: System.getenv("OPENSTREAM_RELEASE_PROPS") ?: "${System.getProperty("user.home")}/.config/firetv-iptv/release/release.properties"
         val f = file(path)
         if (f.isFile) f.inputStream().use { load(it) }
     }

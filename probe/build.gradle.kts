@@ -22,7 +22,7 @@ kotlin {
 }
 
 application {
-    mainClass.set("io.github.ravindren_sm.openstream.probe.MainKt")
+    mainClass.set("io.github.ravindren_sm.cindercast.probe.MainKt")
 }
 
 dependencies {

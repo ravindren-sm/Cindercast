@@ -85,7 +85,7 @@ runs on the family TV still stands (see Environment notes).
   and this app held about 170 MB (Java heap 63 MB, up from 12 MB at the start of the title crawl). Memory pressure is the suspect.
 - Done (2026-11-21): poster cache capped at 10 MB and dropped when a player opens; the other tab's loaded titles are dropped when a
   player opens; player buffers cut to 10 to 25 s and 14 MB (was about 50 s and tens of MB); the title index already pauses while a
-  player is open; a debug health sampler writes memory numbers every 30 s to files/health-log.txt and logcat tag OpenStream.health.
+  player is open; a debug health sampler writes memory numbers every 30 s to files/health-log.txt and logcat tag Cindercast.health.
 - Checked on the TV against the fake portal: live playback with the smaller buffers (first frame in 1.3 s, no errors) and the sampler output
   (Java heap 4 to 12 MB, native 60 MB while playing). Not yet measured on the real portal: read health-log.txt after a long real watch
   (`adb shell run-as io.github.ravindren_sm.openstream cat files/health-log.txt`) and see whether the decoder errors stop.

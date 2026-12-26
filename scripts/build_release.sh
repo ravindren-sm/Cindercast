@@ -1,6 +1,6 @@
 #!/bin/zsh
 # Builds the signed release APK. The signing key and passwords are read from
-# ~/.config/firetv-iptv/release/release.properties (override with OPENSTREAM_RELEASE_PROPS); they are never in the repo.
+# ~/.config/firetv-iptv/release/release.properties (override with CINDERCAST_RELEASE_PROPS); they are never in the repo.
 # Output: app/build/outputs/apk/release/app-release.apk (signed) and a SHA-256 line to publish beside it.
 set -euo pipefail
 cd "$(dirname "$0")/.."

@@ -32,7 +32,7 @@ instead of guessing from a screenshot. Screenshots are only for what the tree ca
 4. Start the app by its activity. (`ftv.py launch`, which uses `monkey`, did not start it reliably on Fire OS.)
 
    ```bash
-   adb -s "$FTV_SERIAL" shell am start -n io.github.ravindren_sm.openstream/.MainActivity
+   adb -s "$FTV_SERIAL" shell am start -n io.github.ravindren_sm.openstream/io.github.ravindren_sm.cindercast.MainActivity
    ```
 
 Element ids: the app's root sets `testTagsAsResourceId = true` and focusable elements carry test tags (`nav-sports`,
@@ -58,14 +58,14 @@ reach a log or a report.
 
 The debug build logs to two tags, both redacted (hosts appear as `<HOST>`):
 
-- `OpenStream.portal`: every portal request with its action and time (`action=create_link -> HTTP 200 in 252 ms`,
+- `Cindercast.portal`: every portal request with its action and time (`action=create_link -> HTTP 200 in 252 ms`,
   `action=get_short_epg`, `type=watchdog`).
-- `OpenStream.player`: player states and milestones (`playing: true`, `first frame after 733 ms`, `load error: HTTP 404`,
+- `Cindercast.player`: player states and milestones (`playing: true`, `first frame after 733 ms`, `load error: HTTP 404`,
   `player state: ENDED`, `window: ... lengthSec=1440`).
 
 ```bash
 adb -s "$FTV_SERIAL" logcat -c
-adb -s "$FTV_SERIAL" logcat -v time -s OpenStream.portal OpenStream.player > <scratch>/log.txt &
+adb -s "$FTV_SERIAL" logcat -v time -s Cindercast.portal Cindercast.player > <scratch>/log.txt &
 ```
 
 Timings come from timestamps, not from the tool's own clock: Select at T0 (print `date +%T.%N` just before the key),

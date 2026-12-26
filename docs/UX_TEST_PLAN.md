@@ -14,8 +14,8 @@ Before any run that contacts the portal: StbEmu and TiviMate stopped (single act
 
 | Persona | Knows | Starting state |
 |---|---|---|
-| **New adult** | Has used a TV remote and other streaming apps; first week with OpenStream; does not read hints. | Adult profile, the owner's saved search defaults (Language: English, Genre: Fantasy), Home. |
-| **Returning adult** | Uses OpenStream daily. | Something in Continue watching; favourites set. |
+| **New adult** | Has used a TV remote and other streaming apps; first week with Cindercast; does not read hints. | Adult profile, the owner's saved search defaults (Language: English, Genre: Fantasy), Home. |
+| **Returning adult** | Uses Cindercast daily. | Something in Continue watching; favourites set. |
 | **Parent setting up** | Wants a Kids profile and a PIN. | One adult profile, no PIN. |
 | **Child (supervised)** | Can press arrows and Select; cannot read long text. | Kids profile. |
 
