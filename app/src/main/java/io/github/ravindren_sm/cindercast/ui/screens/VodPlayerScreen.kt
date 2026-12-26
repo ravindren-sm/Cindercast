@@ -274,8 +274,9 @@ fun VodPlayerScreen(
         if (t.kind == CatchUpPlayback.KIND_CATCHUP) return
         val key = t.resumeKey
         if (playbackState !is VodPlaybackState.Playing && playbackState !is VodPlaybackState.Recovering) return
-        val pos = player.currentPosition
-        val dur = knownDuration()
+        val onMain = android.os.Looper.myLooper() == android.os.Looper.getMainLooper()
+        val pos = if (onMain) player.currentPosition else position
+        val dur = if (onMain) knownDuration() else duration
         if (pos > 0) history.record(t, pos, dur)   // Home's Continue watching
         when {
             ResumePolicy.shouldSave(pos, dur) -> resume.put(key, pos)
@@ -1190,12 +1191,14 @@ private fun VodEpisodesOverlay(
                                             resolving = true
                                             resolveError = null
                                             scope.launch {
-                                                val r = withContext(Dispatchers.IO) { browser.resolvePlayTarget(current, season, ep) }
-                                                withContext(Dispatchers.Main.immediate) {
-                                                    resolving = false
-                                                    when (r) {
-                                                        is CatalogResult.Ok -> onSelectEpisode(r.value)
-                                                        is CatalogResult.Failed -> resolveError = r.message
+                                                when (val r = withContext(Dispatchers.IO) { browser.resolvePlayTarget(current, season, ep) }) {
+                                                    is CatalogResult.Ok -> {
+                                                        resolving = false
+                                                        onSelectEpisode(r.value)
+                                                    }
+                                                    is CatalogResult.Failed -> {
+                                                        resolving = false
+                                                        resolveError = r.message
                                                     }
                                                 }
                                             }

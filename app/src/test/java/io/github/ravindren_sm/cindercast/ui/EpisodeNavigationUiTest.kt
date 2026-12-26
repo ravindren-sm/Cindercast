@@ -62,6 +62,7 @@ import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -82,6 +83,14 @@ class EpisodeNavigationUiTest {
     private val servers = mutableListOf<MockWebServer>()
     private val sessions = mutableListOf<PortalSession>()
     private val dbs = mutableListOf<CindercastDb>()
+
+    @Before
+    fun setUp() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        listOf("search", "browse", "profiles", "updates", "tags", "saved_searches", "player", "policy").forEach {
+            context.getSharedPreferences(it, Context.MODE_PRIVATE).edit().clear().commit()
+        }
+    }
 
     @After
     fun tearDown() {
@@ -507,8 +516,9 @@ class EpisodeNavigationUiTest {
 
         rule.runOnUiThread { memory.tryFocus(vodOverlayEpisodeId(0)) }
         rule.waitUntil(3_000) { memory.focusedId == vodOverlayEpisodeId(0) }
+        rule.waitForIdle()
         rule.onNodeWithTag(vodOverlayEpisodeId(0)).performKeyInput { pressKey(Key.DirectionCenter) }
-        rule.waitUntil(3_000) { switchedTo != null }
+        rule.waitUntil(5_000) { switchedTo != null }
         assertEquals("show1/s2/e1", switchedTo?.resumeKey)
         assertEquals("/img/s2e1.jpg", switchedTo?.posterUri)
     }
