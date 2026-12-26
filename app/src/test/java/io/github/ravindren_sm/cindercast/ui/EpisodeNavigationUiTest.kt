@@ -494,7 +494,10 @@ class EpisodeNavigationUiTest {
         rule.waitUntil(3_000) {
             rule.onAllNodesWithText("Season 2").fetchSemanticsNodes().isNotEmpty()
         }
+        // Wait for VodEpisodesOverlay's initial episode-focus effect to settle before moving focus to Season 2.
+        rule.waitUntil(3_000) { memory.focusedId == vodOverlayEpisodeId(1) }
         rule.runOnUiThread { memory.tryFocus(vodOverlaySeasonId(1)) }
+        rule.waitUntil(3_000) { memory.focusedId == vodOverlaySeasonId(1) }
         rule.onNodeWithTag(vodOverlaySeasonId(1)).assertIsFocused()
         rule.onNodeWithTag(vodOverlaySeasonId(1)).performKeyInput { pressKey(Key.DirectionCenter) }
         rule.waitUntil(3_000) {
@@ -503,6 +506,7 @@ class EpisodeNavigationUiTest {
         rule.onNodeWithText("Resume 1:30").assertIsDisplayed()
 
         rule.runOnUiThread { memory.tryFocus(vodOverlayEpisodeId(0)) }
+        rule.waitUntil(3_000) { memory.focusedId == vodOverlayEpisodeId(0) }
         rule.onNodeWithTag(vodOverlayEpisodeId(0)).performKeyInput { pressKey(Key.DirectionCenter) }
         rule.waitUntil(3_000) { switchedTo != null }
         assertEquals("show1/s2/e1", switchedTo?.resumeKey)
