@@ -199,7 +199,9 @@ private fun SavedSearchEditor(initial: SavedSearch, isNew: Boolean, memory: Focu
     var s by remember { mutableStateOf(initial.copy(name = if (initial.name == initial.autoName()) "" else initial.name)) }
     var picker: Picker? by remember { mutableStateOf(null) }
     var confirmDelete by remember { mutableStateOf(false) }
-    BackHandler(enabled = picker == null && !confirmDelete) { onCancel() }
+    BackHandler(enabled = picker == null && !confirmDelete) {
+        if (!memory.justFinishedEditing()) onCancel()
+    }
     LaunchedEffect(Unit) { withFrameNanos { }; memory.tryFocus("ss-name") }
 
     Box(Modifier.fillMaxSize().trapFocus(memory).background(Tokens.BgCanvas)) {

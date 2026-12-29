@@ -180,6 +180,7 @@ import io.github.ravindren_sm.cindercast.data.WeatherService
 import io.github.ravindren_sm.cindercast.data.WeatherSnapshot
 import io.github.ravindren_sm.cindercast.ui.components.AmbientIdleOverlay
 import io.github.ravindren_sm.cindercast.ui.components.ClockWeatherTopRight
+import io.github.ravindren_sm.cindercast.ui.components.IntroSplashOverlay
 import io.github.ravindren_sm.cindercast.ui.components.LeftNavRail
 import io.github.ravindren_sm.cindercast.ui.focus.LocalLeftRailTabId
 import io.github.ravindren_sm.cindercast.ui.theme.CindercastTheme
@@ -269,15 +270,18 @@ fun AppShell(
     onInstallApk: (android.content.Context, java.io.File) -> InstallLaunchResult = ApkInstaller::launchInstall,
     backupStorage: BackupStorage? = null,
     nowSecProvider: () -> Long = { System.currentTimeMillis() / 1000 },
+    nowMillisProvider: () -> Long = System::currentTimeMillis,
     miniPlayerController: LiveMiniPlayerController? = null,
     tagKeyBox: AesGcmBox? = null,
     initialRouteOverride: Route? = null,
     skipInitialUpdateCheck: Boolean = false,
+    showIntro: Boolean = false,
     onCompanionServerChange: ((CompanionServer?) -> Unit)? = null,
 ) {
     // First run (or unreadable settings) starts on the setup screen; otherwise on Home.
     val loaded = remember { store.load() }
     val notice = if (loaded is SettingsStore.Loaded.Unreadable) "The saved settings could not be opened on this device. Please enter them again." else null
+    var introVisible by remember { mutableStateOf(showIntro) }
     var stack by remember { mutableStateOf(NavStack.start(initialRouteOverride ?: if (loaded is SettingsStore.Loaded.Found) Route.HOME else Route.SETUP)) }
     LaunchedEffect(stack.current.route) {
         io.github.ravindren_sm.cindercast.data.AppDiagnostics.log(
@@ -430,8 +434,9 @@ fun AppShell(
     val weatherService = remember(appContext) { WeatherService(appContext) }
     var weather by remember { mutableStateOf(weatherService.cached(appearance.weatherLocation, appearance.weatherUnitFahrenheit)) }
     var settingsModal by remember { mutableStateOf<SettingsModal>(SettingsModal.None) }
-    val lastInteractionAt = remember { java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis()) }
+    val lastInteractionAt = remember { java.util.concurrent.atomic.AtomicLong(nowMillisProvider()) }
     var ambientIdle by remember { mutableStateOf(false) }
+    val swallowAmbientKeyUp = remember { booleanArrayOf(false) }
     fun updateAppearance(next: AppearanceSettings) {
         appearance = next
         appearanceStore.save(next)
@@ -705,17 +710,27 @@ fun AppShell(
         val result = withContext(Dispatchers.IO) {
             val programs: (String) -> List<io.github.ravindren_sm.cindercast.data.ProgramHit> = programs@{ query ->
                 if (isKids) return@programs emptyList()
-                val needle = SearchRanking.normalize(query)
+                val queryWords = SearchRanking.foldForMatch(query).split(' ').filter { it.isNotEmpty() }
+                if (queryWords.isEmpty()) return@programs emptyList()
                 val now = nowSecProvider()
                 val gameHits = sportsState.games.current(now)
-                    .filter { l -> l.channel.id !in hiddenLiveIds && SearchRanking.normalize(l.programme?.name.orEmpty()).contains(needle) }
+                    .filter { l ->
+                        if (l.channel.id in hiddenLiveIds) return@filter false
+                        val haystack = SearchRanking.foldForMatch("${l.programme?.name.orEmpty()} ${l.channel.name}")
+                        queryWords.all { it in haystack }
+                    }
                 val groupedGames = io.github.ravindren_sm.cindercast.data.GameGroups.group(gameHits).map { g ->
                     val label = if (g.live) "Live now" else "Upcoming"
                     val ch = if (g.feeds.size == 1) "1 channel" else "${g.feeds.size} channels"
                     io.github.ravindren_sm.cindercast.data.ProgramHit(g.title, "$label · $ch", g.live, g.feeds.map { it.channel })
                 }
                 val guideHits = guideLoader.cachedGuides().flatMap { cg ->
-                    cg.programmes.filter { it.stopSec > now && SearchRanking.normalize(it.name).contains(needle) }
+                    val chName = cg.channel.name
+                    cg.programmes.filter { p ->
+                        if (p.stopSec <= now) return@filter false
+                        val haystack = SearchRanking.foldForMatch("${p.name} $chName")
+                        queryWords.all { it in haystack }
+                    }
                         .take(1).map { p -> cg.channel to p }
                 }.groupBy { (_, p) -> SearchRanking.normalize(p.name) }.values.take(8).mapNotNull { entries ->
                     val first = entries.firstOrNull() ?: return@mapNotNull null
@@ -771,6 +786,7 @@ fun AppShell(
                     tagEnricher::enrich, programs,
                     localVodLookup = localLookup,
                     trustEmptyLocal = searchState.index.complete,
+                    mergeLocalWithPortal = !searchState.index.complete,
                 )
                 val found = (plain as? CatalogResult.Ok)?.value
                 // "frozen in hindi": nothing has that name, so look for the name alone, in that language.
@@ -786,6 +802,7 @@ fun AppShell(
                         tagEnricher::enrich, programs,
                         localVodLookup = localLookup,
                         trustEmptyLocal = searchState.index.complete,
+                        mergeLocalWithPortal = !searchState.index.complete,
                     ) as? CatalogResult.Ok)?.value
                         ?.takeIf { it.movies.isNotEmpty() || it.shows.isNotEmpty() }
                         ?.let { r -> r.withNote("Showing “${intent.rest}”" + if (r.relaxed || intent.languages.isEmpty()) "." else " in ${intent.languages.joinToString(" and ")}.") }
@@ -1014,6 +1031,7 @@ fun AppShell(
     LaunchedEffect(portalUrl) { if (portalUrl.isNotBlank()) withContext(Dispatchers.IO) { indexer.onPortalChanged(portalUrl) } }
     LaunchedEffect(indexer) { withContext(Dispatchers.IO) { indexer.refreshStatus() } }
     LaunchedEffect(indexer, indexTick) { if (indexer.enabled) withContext(Dispatchers.IO) { indexer.run { canIndex.get() && activityGate.isQuiet() } } }
+    LaunchedEffect(searchCatalog, indexer.status.titles / 500, indexer.status.complete) { searchCatalog.clearCache() }
     // Suggestions follow the typed text only. Once a query has a list it stays put while the viewer moves through it, even if the
     // title index or the channel list grows in the background (that used to reorder the rows under the viewer's focus).
     SearchSuggestionsEffect(
@@ -1080,6 +1098,7 @@ fun AppShell(
         val previous = stack.goBack()
         if (previous == null) exitConfirmOpen = true else stack = previous
     }
+    BackHandler(enabled = ambientIdle) { ambientIdle = false }
 
     val topTab: Route? = stack.frames.lastOrNull { it.route.isTab }?.route
     val isFullScreenRoute = stack.current.route in setOf(Route.SETUP, Route.LIVE_PLAYER, Route.VOD_PLAYER, Route.MULTI_VIEW)
@@ -1102,7 +1121,7 @@ fun AppShell(
     }
 
     // Gentle Ambient Idle Weather View after inactivity on Home.
-    val anyOverlayOpen = pickerOpen || exitConfirmOpen || settingsModal !is SettingsModal.None || profileOverlay != ProfileOverlay.Closed
+    val anyOverlayOpen = introVisible || pickerOpen || exitConfirmOpen || settingsModal !is SettingsModal.None || profileOverlay != ProfileOverlay.Closed
     LaunchedEffect(stack.current.route, appearance.idleTimeout, anyOverlayOpen) {
         val timeout = appearance.idleTimeout.millis
         if (timeout <= 0L || stack.current.route != Route.HOME || anyOverlayOpen) {
@@ -1110,14 +1129,14 @@ fun AppShell(
             return@LaunchedEffect
         }
         ambientIdle = false
-        lastInteractionAt.set(System.currentTimeMillis())
+        lastInteractionAt.set(nowMillisProvider())
         while (true) {
-            val remaining = (lastInteractionAt.get() + timeout) - System.currentTimeMillis()
+            val remaining = (lastInteractionAt.get() + timeout) - nowMillisProvider()
             if (remaining <= 0L) {
                 if (!ambientIdle) ambientIdle = true
-                withContext(Dispatchers.IO) { delay(1_000L) }
+                delay(1_000L)
             } else {
-                withContext(Dispatchers.IO) { delay(remaining) }
+                delay(remaining)
             }
         }
     }
@@ -1131,12 +1150,14 @@ fun AppShell(
             .background(Tokens.BgCanvas)
             .onPreviewKeyEvent { e ->
                 if (e.type == KeyEventType.KeyDown) {
-                    lastInteractionAt.set(System.currentTimeMillis())
+                    lastInteractionAt.set(nowMillisProvider())
                     if (ambientIdle) {
                         ambientIdle = false
+                        swallowAmbientKeyUp[0] = true
                         return@onPreviewKeyEvent true
                     }
-                } else if (ambientIdle && e.type == KeyEventType.KeyUp) {
+                } else if (e.type == KeyEventType.KeyUp && (ambientIdle || swallowAmbientKeyUp[0])) {
+                    swallowAmbientKeyUp[0] = false
                     return@onPreviewKeyEvent true
                 }
                 false
@@ -1222,7 +1243,7 @@ fun AppShell(
                     memory = memory,
                     onBack = {
                         val previous = stack.goBack()
-                        if (previous == null) onExit() else stack = previous
+                        if (previous == null) exitConfirmOpen = true else stack = previous
                     },
                 )
             }
@@ -1519,12 +1540,12 @@ fun AppShell(
                             }
                         }
                     },
-                    onDoor = { route -> stack = stack.enterTab(route).let { s -> memory.focusedId?.let(s::withPreviousFocus) ?: s } },   // Back returns to the button used, not the tab
+                    onDoor = { route -> stack = stack.enterTab(route, currentFocusId = memory.focusedId).let { s -> memory.focusedId?.let(s::withPreviousFocus) ?: s } },   // Back returns to the button used, not the tab
                     liveAllowed = !isKids,
                     savedSearches = if (isKids) emptyList() else savedList,
                     onOpenSaved = { s ->
                         savedSelectedId = s.id
-                        stack = stack.enterTab(Route.SAVED).let { st -> memory.focusedId?.let(st::withPreviousFocus) ?: st }   // Back returns to the tile used
+                        stack = stack.enterTab(Route.SAVED, currentFocusId = memory.focusedId).let { st -> memory.focusedId?.let(st::withPreviousFocus) ?: st }   // Back returns to the tile used
                     },
                     pinnedCustomGroups = pinnedCustomGroups,
                     onOpenCustomGroupChannel = { _, list, i ->
@@ -1713,7 +1734,7 @@ fun AppShell(
                     onChangePortal = { requireAdultOrPin("Enter the PIN to change portal settings") { stack = NavStack.start(Route.SETUP) } },
                     onBuildIndex = { indexer.enable(); indexTick++ },
                     onPauseIndex = { indexer.pause(); tileScopeForSearch.launch(Dispatchers.IO) { delay(300); indexer.refreshStatus() } },
-                    onClearIndex = { tileScopeForSearch.launch(Dispatchers.IO) { indexer.clear() } },
+                    onClearIndex = { tileScopeForSearch.launch(Dispatchers.IO) { indexer.clear(); searchCatalog.clearCache() } },
                     onClearDefaultFilters = { searchPrefs.edit().remove("default_filters").apply(); searchState.defaultFilters = null },
                     onClearRecentSearches = { tileScopeForSearch.launch(Dispatchers.IO) { repo.clearRecentSearches(profileId) } },
                     onClearHistory = { tileScopeForSearch.launch(Dispatchers.IO) { repo.clearHistory(profileId); upNextResolver.clearCache(); showHistoryTick++; loadTiles() } },
@@ -1965,7 +1986,7 @@ fun AppShell(
                         // The filters become a saved search (named from them), which opens in the Saved tab; edit or delete it there.
                         val made = io.github.ravindren_sm.cindercast.data.SavedSearch.fromFilters(savedStore.newId(), f)
                         savedList = savedStore.save(profileId, made); savedSelectedId = made.id
-                        stack = stack.enterTab(Route.SAVED).let { st -> memory.focusedId?.let(st::withPreviousFocus) ?: st }
+                        stack = stack.enterTab(Route.SAVED, currentFocusId = memory.focusedId).let { st -> memory.focusedId?.let(st::withPreviousFocus) ?: st }
                     },
                     onSaveDefaultFilters = {
                         searchPrefs.edit().putString("default_filters", searchState.filters.encode()).apply()
@@ -2123,19 +2144,6 @@ fun AppShell(
             onDismiss = { pickerOpen = false },
         )
     }
-    if (exitConfirmOpen) {
-        ChoicePicker(
-            title = "Exit Cindercast?",
-            options = listOf(Choice("exit", "Exit"), Choice("stay", "Stay")),
-            selected = emptySet(),
-            multi = false,
-            note = "Press Back or choose Stay to keep watching.",
-            memory = memory,
-            returnFocusId = memory.focusedId ?: tabFocusId(Route.HOME),
-            onToggle = { id -> if (id == "exit") onExit() },
-            onClose = { exitConfirmOpen = false },
-        )
-    }
         if (settingsModal is SettingsModal.TagKey) {
             TextEntryDialog(
                 title = "Online tag service key", label = "Key", memory = memory,
@@ -2149,10 +2157,12 @@ fun AppShell(
             )
         }
         (settingsModal as? SettingsModal.Backup)?.let { backupModal ->
+            val playerPrefs = remember { appContext.getSharedPreferences("player", android.content.Context.MODE_PRIVATE) }
             AppShellBackupOverlay(
                 mode = backupModal.mode,
                 memory = memory,
                 storage = effectiveBackupStorage,
+                appContext = appContext,
                 repo = repo,
                 store = store,
                 tagKeyStore = tagKeyStore,
@@ -2161,6 +2171,12 @@ fun AppShell(
                 trackPrefs = trackPrefs,
                 searchPrefs = searchPrefs,
                 liveGroupPrefs = liveGroupPrefs,
+                tagPrefs = tagPrefs,
+                playerPrefs = playerPrefs,
+                browseViews = browseViews,
+                appearanceStore = appearanceStore,
+                appearance = appearance,
+                backgroundSportsGuide = backgroundSportsGuide,
                 autoPlayNext = autoPlayNext,
                 titleIndexEnabled = indexer.enabled,
                 profileId = profileId,
@@ -2191,13 +2207,20 @@ fun AppShell(
                     kidsAllowed = restored.kidsAllowed
                     pinIsSet = restored.pinIsSet
                     upNextResolver.clearCache()
+                    searchCatalog.clearCache()
+                    restored.appearance?.let { restoredAppearance ->
+                        appearance = restoredAppearance
+                    }
+                    restored.backgroundSportsGuide?.let { enabled ->
+                        backgroundSportsGuide = enabled
+                    }
                     restored.portalSettings?.let { ps ->
                         session.configure(ps)
                         portalUrl = ps.portalUrl
                         portalEpoch++
                     }
-                    restored.tmdbKey?.let { k ->
-                        tagKey = k
+                    if (restored.tmdbKey != null || restored.taggingFlagsChanged) {
+                        restored.tmdbKey?.let { k -> tagKey = k }
                         tagTick++
                     }
                     if (restored.titleIndexEnabled == true) {
@@ -2235,37 +2258,40 @@ fun AppShell(
                 onClose = { settingsModal = SettingsModal.None },
             )
         }
-        when (val overlay = profileOverlay) {
-            ProfileOverlay.Closed -> Unit
-            is ProfileOverlay.Pick, is ProfileOverlay.Manage -> {
-                val required = overlay is ProfileOverlay.Pick && overlay.required
-                ProfilesScreen(
-                    model = ProfilesModel(
-                        profiles = profiles, currentId = profileId, pinIsSet = pinIsSet,
-                        onClose = if (required) null else ({ profileOverlay = ProfileOverlay.Closed }),
-                        onChoose = ::chooseProfile, onSave = ::saveProfile, onDelete = ::deleteProfile,
-                        onChangePin = { if (pinIsSet) withPin("Enter the current PIN") { choosePin("Choose a new PIN") {} } else choosePin("Choose a household PIN") {} },
-                        onRemovePin = { withPin("Enter the PIN to remove it") { shellScope.launch(Dispatchers.IO) { repo.pins.clear(); pinIsSet = false } } },
-                        guardManage = { proceed -> withPin("Enter the PIN to manage profiles", proceed) },
-                        kidsChoices = kidsChoices, kidsAllowed = kidsPickAllowed,
-                        onOpenKidsCategories = { p ->
-                            tileScopeForSearch.launch(Dispatchers.IO) {
-                                val cats = listOf(VodKind.MOVIES, VodKind.SHOWS).flatMap { k -> (vodCatalog.categories(k) as? CatalogResult.Ok)?.value.orEmpty() }
-                                kidsChoices = cats.filter { !CategoryRules.isAdult(it.title) }.distinctBy { it.id }.map { io.github.ravindren_sm.cindercast.ui.components.Choice(it.id, PortalText.decodeEntities(it.title)) }
-                                kidsPickAllowed = repo.kidsAllowed(p.id)
-                            }
-                        },
-                        onToggleKidsCategory = { p, id ->
-                            tileScopeForSearch.launch(Dispatchers.IO) {
-                                if (id in kidsPickAllowed) repo.disallowKidsCategory(p.id, id)
-                                else repo.allowKidsCategory(p.id, id, kidsChoices.firstOrNull { it.id == id }?.label ?: id)
-                                kidsPickAllowed = repo.kidsAllowed(p.id)
-                                if (p.id == profileId) kidsAllowed = kidsPickAllowed
-                            }
-                        },
-                    ),
-                    memory = memory, startInManage = overlay is ProfileOverlay.Manage,
-                )
+        if (!introVisible) {
+            when (val overlay = profileOverlay) {
+                ProfileOverlay.Closed -> Unit
+                is ProfileOverlay.Pick, is ProfileOverlay.Manage -> {
+                    val required = overlay is ProfileOverlay.Pick && overlay.required
+                    ProfilesScreen(
+                        model = ProfilesModel(
+                            profiles = profiles, currentId = profileId, pinIsSet = pinIsSet,
+                            onClose = if (required) null else ({ profileOverlay = ProfileOverlay.Closed }),
+                            onExitRequest = { exitConfirmOpen = true },
+                            onChoose = ::chooseProfile, onSave = ::saveProfile, onDelete = ::deleteProfile,
+                            onChangePin = { if (pinIsSet) withPin("Enter the current PIN") { choosePin("Choose a new PIN") {} } else choosePin("Choose a household PIN") {} },
+                            onRemovePin = { withPin("Enter the PIN to remove it") { shellScope.launch(Dispatchers.IO) { repo.pins.clear(); pinIsSet = false } } },
+                            guardManage = { proceed -> withPin("Enter the PIN to manage profiles", proceed) },
+                            kidsChoices = kidsChoices, kidsAllowed = kidsPickAllowed,
+                            onOpenKidsCategories = { p ->
+                                tileScopeForSearch.launch(Dispatchers.IO) {
+                                    val cats = listOf(VodKind.MOVIES, VodKind.SHOWS).flatMap { k -> (vodCatalog.categories(k) as? CatalogResult.Ok)?.value.orEmpty() }
+                                    kidsChoices = cats.filter { !CategoryRules.isAdult(it.title) }.distinctBy { it.id }.map { io.github.ravindren_sm.cindercast.ui.components.Choice(it.id, PortalText.decodeEntities(it.title)) }
+                                    kidsPickAllowed = repo.kidsAllowed(p.id)
+                                }
+                            },
+                            onToggleKidsCategory = { p, id ->
+                                tileScopeForSearch.launch(Dispatchers.IO) {
+                                    if (id in kidsPickAllowed) repo.disallowKidsCategory(p.id, id)
+                                    else repo.allowKidsCategory(p.id, id, kidsChoices.firstOrNull { it.id == id }?.label ?: id)
+                                    kidsPickAllowed = repo.kidsAllowed(p.id)
+                                    if (p.id == profileId) kidsAllowed = kidsPickAllowed
+                                }
+                            },
+                        ),
+                        memory = memory, startInManage = overlay is ProfileOverlay.Manage,
+                    )
+                }
             }
         }
         pinPrompt?.let { prompt ->
@@ -2275,7 +2301,20 @@ fun AppShell(
                 onDone = { pinPrompt = null; prompt.onAuthorized() }, onCancel = { pinPrompt = null },
             )
         }
-        if (!isKids && dueReminder != null && settingsModal is SettingsModal.None && pinPrompt == null && profileOverlay is ProfileOverlay.Closed) {
+        if (exitConfirmOpen) {
+            ChoicePicker(
+                title = "Exit Cindercast?",
+                options = listOf(Choice("exit", "Exit"), Choice("stay", "Stay")),
+                selected = emptySet(),
+                multi = false,
+                note = "Press Back or choose Stay to keep watching.",
+                memory = memory,
+                returnFocusId = memory.focusedId ?: tabFocusId(Route.HOME),
+                onToggle = { id -> if (id == "exit") onExit() },
+                onClose = { exitConfirmOpen = false },
+            )
+        }
+        if (!isKids && dueReminder != null && settingsModal is SettingsModal.None && pinPrompt == null && profileOverlay is ProfileOverlay.Closed && !introVisible) {
             ReminderToastOverlay(
                 reminder = dueReminder,
                 memory = memory,
@@ -2306,6 +2345,9 @@ fun AppShell(
                 .align(Alignment.BottomCenter)
                 .padding(horizontal = Spacing.SafeHorizontal, vertical = Spacing.SafeVertical),
         )
+        if (introVisible) {
+            IntroSplashOverlay(onFinished = { introVisible = false })
+        }
     }
 
     LaunchedEffect(stack.current.route == Route.VOD_PLAYER) {
@@ -2387,8 +2429,8 @@ fun AppShell(
     // After each stack change, once the new screen is on screen, put focus where it belongs. On Home that waits for
     // the history, so the first Continue watching tile (not a door) gets it.
     val homeReady = !onHome || tilesFresh
-    LaunchedEffect(stack, homeReady) {
-        if (!homeReady) return@LaunchedEffect
+    LaunchedEffect(stack, homeReady, introVisible) {
+        if (introVisible || !homeReady) return@LaunchedEffect
         androidx.compose.runtime.withFrameNanos { }   // let the new screen compose and attach
         // Movies, Shows and Live TV open on the category or group being shown (Sports can open them on any category).
         fun browseTarget() = when (stack.current.route) {
@@ -2608,6 +2650,9 @@ private data class RestoredBackupState(
     val portalSettings: PortalSettings?,
     val tmdbKey: String?,
     val titleIndexEnabled: Boolean? = null,
+    val appearance: AppearanceSettings? = null,
+    val backgroundSportsGuide: Boolean? = null,
+    val taggingFlagsChanged: Boolean = false,
 )
 
 @Composable
@@ -2615,6 +2660,7 @@ private fun AppShellBackupOverlay(
     mode: BackupDialogMode,
     memory: FocusMemory,
     storage: BackupStorage,
+    appContext: android.content.Context,
     repo: ProfileRepository,
     store: SettingsStore,
     tagKeyStore: TmdbKeyStore,
@@ -2623,6 +2669,12 @@ private fun AppShellBackupOverlay(
     trackPrefs: TrackPreferencesStore,
     searchPrefs: android.content.SharedPreferences,
     liveGroupPrefs: android.content.SharedPreferences,
+    tagPrefs: android.content.SharedPreferences,
+    playerPrefs: android.content.SharedPreferences,
+    browseViews: io.github.ravindren_sm.cindercast.ui.screens.BrowseViewStore,
+    appearanceStore: AppearanceStore,
+    appearance: AppearanceSettings,
+    backgroundSportsGuide: Boolean,
     autoPlayNext: Boolean,
     titleIndexEnabled: Boolean = false,
     profileId: Long,
@@ -2649,6 +2701,7 @@ private fun AppShellBackupOverlay(
                 val saved = snapshot.profiles.mapNotNull { p ->
                     savedStore.list(p.id).takeIf { it.isNotEmpty() }?.let { p.id to it }
                 }.toMap()
+                val fewerStalls = playerPrefs.getStringSet("fewer_stalls", emptySet()).orEmpty().sorted()
                 val prefs = buildMap {
                     trackPrefs.exportAll().forEach { (k, pref) ->
                         put("tp:$k", TrackPreferencesStore.encode(pref))
@@ -2659,6 +2712,12 @@ private fun AppShellBackupOverlay(
                     }
                     put("pref:autoplay_next", autoPlayNext.toString())
                     put("pref:title_index_enabled", titleIndexEnabled.toString())
+                    put("pref:appearance", appearance.encode())
+                    put("pref:tagging_on", tagPrefs.getBoolean("tagging_on", false).toString())
+                    put("pref:tagging_auto_follow", tagPrefs.getBoolean("tagging_auto_follow", false).toString())
+                    put("pref:background_sports_guide", backgroundSportsGuide.toString())
+                    if (fewerStalls.isNotEmpty()) put("pref:fewer_stalls", fewerStalls.joinToString("\n"))
+                    browseViews.exportAll().forEach { (k, v) -> put("bv:$k", v) }
                     searchPrefs.getString("default_filters", null)?.let { put("pref:default_filters", it) }
                     liveGroupPrefs.getString("live_group", null)?.let { put("pref:live_group", it) }
                 }
@@ -2706,11 +2765,18 @@ private fun AppShellBackupOverlay(
                     list.forEach { savedStore.save(newId, it) }
                 }
                 val restoredTracks = linkedMapOf<String, io.github.ravindren_sm.cindercast.data.TrackPreference>()
+                val restoredBrowseViews = linkedMapOf<String, String>()
                 var restoredTitleIndexEnabled: Boolean? = null
+                var restoredAppearance: AppearanceSettings? = null
+                var restoredBackgroundSportsGuide: Boolean? = null
+                var taggingFlagsChanged = false
                 payload.playerPrefs.forEach { (k, v) ->
                     when {
                         k.startsWith("tp:") -> {
                             TrackPreferencesStore.decode(v)?.let { restoredTracks[k.removePrefix("tp:")] = it }
+                        }
+                        k.startsWith("bv:") -> {
+                            restoredBrowseViews[k.removePrefix("bv:")] = v
                         }
                         k.startsWith("flag:") -> {
                             val rest = k.removePrefix("flag:")
@@ -2723,9 +2789,38 @@ private fun AppShellBackupOverlay(
                         }
                         k == "pref:autoplay_next" -> searchPrefs.edit().putBoolean("autoplay_next", v.toBoolean()).apply()
                         k == "pref:title_index_enabled" -> restoredTitleIndexEnabled = v.toBoolean()
+                        k == "pref:appearance" -> {
+                            AppearanceSettings.decode(v)?.let { decoded ->
+                                appearanceStore.save(decoded)
+                                restoredAppearance = decoded
+                            }
+                        }
+                        k == "pref:tagging_on" -> {
+                            tagPrefs.edit().putBoolean("tagging_on", v.toBoolean()).apply()
+                            taggingFlagsChanged = true
+                        }
+                        k == "pref:tagging_auto_follow" -> {
+                            tagPrefs.edit().putBoolean("tagging_auto_follow", v.toBoolean()).apply()
+                            taggingFlagsChanged = true
+                        }
+                        k == "pref:background_sports_guide" -> {
+                            val enabled = v.toBoolean()
+                            io.github.ravindren_sm.cindercast.data.SportsGuideJob.setEnabled(appContext, enabled)
+                            restoredBackgroundSportsGuide = enabled
+                        }
+                        k == "pref:fewer_stalls" -> {
+                            val ids = v.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+                            playerPrefs.edit().putStringSet("fewer_stalls", ids).apply()
+                        }
                         k == "pref:default_filters" -> searchPrefs.edit().putString("default_filters", v).apply()
                         k == "pref:live_group" -> liveGroupPrefs.edit().putString("live_group", v).apply()
                     }
+                }
+                if (restoredBrowseViews.isNotEmpty() || replaceExisting) {
+                    browseViews.importAll(restoredBrowseViews, replaceExisting = replaceExisting)
+                }
+                if (replaceExisting && "pref:fewer_stalls" !in payload.playerPrefs) {
+                    playerPrefs.edit().remove("fewer_stalls").apply()
                 }
                 if (restoredTracks.isNotEmpty() || replaceExisting) {
                     trackPrefs.importAll(restoredTracks, replaceExisting = replaceExisting)
@@ -2756,6 +2851,9 @@ private fun AppShellBackupOverlay(
                     portalSettings = payload.portalSettings,
                     tmdbKey = payload.tmdbKey,
                     titleIndexEnabled = restoredTitleIndexEnabled,
+                    appearance = restoredAppearance,
+                    backgroundSportsGuide = restoredBackgroundSportsGuide,
+                    taggingFlagsChanged = taggingFlagsChanged,
                 )
                 withContext(Dispatchers.Main) {
                     onApplied(restoredState)

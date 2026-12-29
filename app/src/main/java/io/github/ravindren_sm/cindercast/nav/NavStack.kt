@@ -130,7 +130,8 @@ class NavStack private constructor(
     fun enterTab(tab: Route, currentFocusId: String? = null): NavStack {
         require(tab.isTab && tab != Route.HOME) { "not a tab with a page to enter" }
         if (current.route == Route.HOME) {
-            return NavStack(listOf(RouteEntry(Route.HOME), RouteEntry(tab)), restoreFocusId = null)
+            val home = current.copy(savedFocusId = currentFocusId ?: current.savedFocusId)
+            return NavStack(listOf(home, RouteEntry(tab)), restoreFocusId = null)
         }
         return switchToTab(tab, currentFocusId, focusTabBar = false)
     }

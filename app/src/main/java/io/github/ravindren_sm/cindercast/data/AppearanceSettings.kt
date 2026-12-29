@@ -1,6 +1,13 @@
 package io.github.ravindren_sm.cindercast.data
 
 import android.content.Context
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.put
 
 enum class NavLayout(val label: String) {
     LEFT_RAIL_AUTO("Left rail (auto-expand)"),
@@ -110,7 +117,57 @@ data class AppearanceSettings(
             posterMoodWash == ref.posterMoodWash
     }
 
+    /** Serializes all appearance fields to a portable JSON string for encrypted backups. */
+    fun encode(): String = buildJsonObject {
+        put(KEY_NAV_LAYOUT, navLayout.name)
+        put(KEY_HOME_LAYOUT, homeLayout.name)
+        put(KEY_THEME, theme.name)
+        put(KEY_FONT, font.name)
+        put(KEY_TEXT_SCALE, textScale.name)
+        put(KEY_CLOCK_WEATHER, clockWeatherPlacement.name)
+        put(KEY_IDLE_TIMEOUT, idleTimeout.name)
+        put(KEY_WEATHER_LOCATION, weatherLocation.trim())
+        put(KEY_WEATHER_FAHRENHEIT, weatherUnitFahrenheit)
+        put(KEY_POSTER_MOOD_WASH, posterMoodWash)
+    }.toString()
+
     companion object {
+        private const val KEY_NAV_LAYOUT = "nav_layout"
+        private const val KEY_HOME_LAYOUT = "home_layout"
+        private const val KEY_THEME = "theme"
+        private const val KEY_FONT = "font"
+        private const val KEY_TEXT_SCALE = "text_scale"
+        private const val KEY_CLOCK_WEATHER = "clock_weather"
+        private const val KEY_IDLE_TIMEOUT = "idle_timeout"
+        private const val KEY_WEATHER_LOCATION = "weather_location"
+        private const val KEY_WEATHER_FAHRENHEIT = "weather_fahrenheit"
+        private const val KEY_POSTER_MOOD_WASH = "poster_mood_wash"
+
+        private val json = Json { ignoreUnknownKeys = true }
+
+        /** Decodes a JSON string produced by [encode], falling back to [DEFAULT] for unknown enum values or missing fields. */
+        fun decode(raw: String): AppearanceSettings? {
+            val obj = runCatching { json.parseToJsonElement(raw) as? JsonObject }.getOrNull() ?: return null
+            val d = DEFAULT
+            fun str(k: String): String? = (obj[k] as? JsonPrimitive)?.contentOrNull
+            fun bool(k: String): Boolean? = (obj[k] as? JsonPrimitive)?.booleanOrNull
+            return AppearanceSettings(
+                navLayout = enumOrDefault(str(KEY_NAV_LAYOUT), d.navLayout),
+                homeLayout = enumOrDefault(str(KEY_HOME_LAYOUT), d.homeLayout),
+                theme = enumOrDefault(str(KEY_THEME), d.theme),
+                font = enumOrDefault(str(KEY_FONT), d.font),
+                textScale = enumOrDefault(str(KEY_TEXT_SCALE), d.textScale),
+                clockWeatherPlacement = enumOrDefault(str(KEY_CLOCK_WEATHER), d.clockWeatherPlacement),
+                idleTimeout = enumOrDefault(str(KEY_IDLE_TIMEOUT), d.idleTimeout),
+                weatherLocation = str(KEY_WEATHER_LOCATION).orEmpty().trim(),
+                weatherUnitFahrenheit = bool(KEY_WEATHER_FAHRENHEIT) ?: d.weatherUnitFahrenheit,
+                posterMoodWash = bool(KEY_POSTER_MOOD_WASH) ?: d.posterMoodWash,
+            )
+        }
+
+        private inline fun <reified T : Enum<T>> enumOrDefault(name: String?, default: T): T =
+            if (name == null) default else runCatching { enumValueOf<T>(name) }.getOrDefault(default)
+
         val DEFAULT = AppearanceSettings(
             navLayout = NavLayout.LEFT_RAIL_AUTO,
             homeLayout = HomeLayout.SHELVES,

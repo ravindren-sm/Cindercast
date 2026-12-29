@@ -41,9 +41,39 @@ object SearchRanking {
 
     private val WHITESPACE_REGEX = Regex("\\s+")
     private val TRAILING_TAG_REGEX = Regex("\\s*[(\\[][^)\\]]*[)\\]]\\s*$")
+    private val DIACRITICS_REGEX = Regex("\\p{M}+")
+    private val APOSTROPHE_REGEX = Regex("['’]")
+    private val NON_ALNUM_REGEX = Regex("[^\\p{L}\\p{N}]+")
+    private val ROMAN_NUMERALS = mapOf(
+        "ii" to "2",
+        "iii" to "3",
+        "iv" to "4",
+        "vi" to "6",
+        "vii" to "7",
+        "viii" to "8",
+        "ix" to "9",
+    )
 
     /** The text as the viewer would compare it: HTML entities decoded, lower case, spaces collapsed. */
     fun normalize(text: String): String = PortalText.decodeEntities(text).lowercase().trim().replace(WHITESPACE_REGEX, " ")
+
+    /**
+     * Match-friendly folding on top of [normalize]: strips diacritics, removes apostrophes inside words,
+     * maps `&` to `and`, turns remaining punctuation into spaces, and folds multi-char Roman numerals (II–IX,
+     * excluding standalone I/V/X so titles like *I, Robot*, *V for Vendetta*, and *X-Men* stay intact).
+     */
+    fun foldForMatch(text: String): String {
+        val norm = normalize(text)
+        if (norm.isEmpty()) return ""
+        val plain = if (norm.all { it.code < 128 }) norm else DIACRITICS_REGEX.replace(java.text.Normalizer.normalize(norm, java.text.Normalizer.Form.NFD), "")
+        val collapsed = plain
+            .replace(APOSTROPHE_REGEX, "")
+            .replace("&", " and ")
+            .replace(NON_ALNUM_REGEX, " ")
+            .trim()
+        if (collapsed.isEmpty()) return ""
+        return collapsed.split(' ').filter { it.isNotEmpty() }.joinToString(" ") { tok -> ROMAN_NUMERALS[tok] ?: tok }
+    }
 
     /** Composite relevance ranking (title match, subtitle match, recency, soft language preference, bounded rating, personalization), or explicit sort. */
     fun rank(
@@ -55,21 +85,28 @@ object SearchRanking {
         currentYear: Int = java.time.Year.now().value,
     ): List<VodItem> {
         val q = normalize(query)
-        val qNoArticles = stripArticles(q)
+        val qFolded = foldForMatch(query)
+        val qNoArticles = stripArticles(qFolded)
         val subtitleRegex = if (q.isNotEmpty()) Regex("[:\\-–|]\\s*" + Regex.escape(q) + "\\b") else null
+        val foldedSubtitleRegex = if (qFolded.isNotEmpty()) Regex("[:\\-–|]\\s*" + Regex.escape(qFolded) + "\\b") else null
         val scores = if (personal == null || personal.isEmpty) null else items.associateWith { personal.score(it) }
         fun yearOf(item: VodItem): Int? = item.year?.trim()?.take(4)?.toIntOrNull()
         fun relevanceScore(item: VodItem): Double {
             val name = normalize(item.name)
             val bare = name.replace(TRAILING_TAG_REGEX, "").trim()
-            val nameNoArticles = if (qNoArticles.isNotEmpty()) stripArticles(name) else ""
+            val foldedName = foldForMatch(item.name)
+            val foldedBare = foldForMatch(bare)
+            val nameNoArticles = if (qNoArticles.isNotEmpty()) stripArticles(foldedName) else ""
             val titleScore = when {
-                name == q || bare == q -> 100.0
-                name.startsWith(q) -> 85.0
-                subtitleRegex != null && subtitleRegex.containsMatchIn(name) -> 80.0
+                name == q || bare == q || (qFolded.isNotEmpty() && (foldedName == qFolded || foldedBare == qFolded)) -> 100.0
+                name.startsWith(q) || (qFolded.isNotEmpty() && foldedName.startsWith(qFolded)) -> 85.0
+                (subtitleRegex != null && subtitleRegex.containsMatchIn(name)) ||
+                    (foldedSubtitleRegex != null && foldedSubtitleRegex.containsMatchIn(name)) -> 80.0
                 q.isNotEmpty() && startsAWord(name, q) -> 55.0
+                qFolded.isNotEmpty() && startsAWord(foldedName, qFolded) -> 55.0
                 qNoArticles.isNotEmpty() && startsAWord(nameNoArticles, qNoArticles) -> 55.0
                 q.isNotEmpty() && q in name -> 40.0
+                qFolded.isNotEmpty() && qFolded in foldedName -> 40.0
                 qNoArticles.isNotEmpty() && qNoArticles in nameNoArticles -> 40.0
                 else -> 10.0
             }
@@ -115,13 +152,20 @@ object SearchRanking {
      * description. The portal also matches fields it does not send, which put unrelated titles among the results.
      */
     fun explains(item: VodItem, query: String): Boolean {
-        val words = normalize(query).split(' ').filter { it.isNotEmpty() }
-        if (words.isEmpty()) return true
+        val rawWords = normalize(query).split(' ').filter { it.isNotEmpty() }
+        val foldedWords = foldForMatch(query).split(' ').filter { it.isNotEmpty() }
+        if (rawWords.isEmpty() && foldedWords.isEmpty()) return true
         val name = normalize(item.name)
+        val foldedName = foldForMatch(item.name)
+        val foldedCompact = if (foldedWords.size == 1 && foldedWords[0].length >= 4) foldedName.replace(" ", "") else ""
         val others = listOfNotNull(item.actors, item.director, item.description).joinToString(" ") { normalize(it) }
+        val foldedOthers = if (others.isNotEmpty()) foldForMatch(others) else ""
         // In the name a word may match anywhere ("leg" while typing "legend"); in people and the description it must begin a
         // word, so "lego" does not match the director López-Gallego.
-        return words.all { it in name || startsAWord(others, it) }
+        fun matchesRaw(w: String) = w in name || startsAWord(others, w)
+        fun matchesFolded(w: String) = w in foldedName || (foldedCompact.isNotEmpty() && w in foldedCompact) || startsAWord(foldedOthers, w)
+        if (rawWords.isNotEmpty() && rawWords.all(::matchesRaw)) return true
+        return foldedWords.isNotEmpty() && foldedWords.all(::matchesFolded)
     }
 
     /** True when [word] begins a word of [text] (both already normalized). */
@@ -137,8 +181,16 @@ object SearchRanking {
     /** Where the query was found when it is not in the name ("Cast", "Director", "Description"), or null when the name shows it. */
     fun matchReason(item: VodItem, query: String): String? {
         val words = normalize(query).split(' ').filter { it.isNotEmpty() }
-        fun has(t: String?) = t != null && normalize(t).let { n -> words.any { startsAWord(n, it) } }
-        if (words.isEmpty() || words.all { it in normalize(item.name) }) return null
+        val foldedWords = foldForMatch(query).split(' ').filter { it.isNotEmpty() }
+        val name = normalize(item.name)
+        val foldedName = foldForMatch(item.name)
+        val foldedCompact = if (foldedWords.size == 1 && foldedWords[0].length >= 4) foldedName.replace(" ", "") else ""
+        if (words.isEmpty() || words.all { it in name }) return null
+        if (foldedWords.isNotEmpty() && foldedWords.all { it in foldedName || (foldedCompact.isNotEmpty() && it in foldedCompact) }) return null
+        fun has(t: String?) = t != null && normalize(t).let { n ->
+            val fn = foldForMatch(n)
+            words.any { startsAWord(n, it) } || foldedWords.any { startsAWord(fn, it) }
+        }
         return when { has(item.actors) -> "Cast"; has(item.director) -> "Director"; has(item.description) -> "Description"; else -> null }
     }
 
@@ -149,7 +201,12 @@ object SearchRanking {
     }
 
     /** Pre-normalized channel entry so repeated searches avoid decoding entities and running regexes across ~5,000 channels. */
-    class NormalizedChannel(val channel: LiveChannel, val normalizedName: String, val numberInt: Int?)
+    class NormalizedChannel(
+        val channel: LiveChannel,
+        val normalizedName: String,
+        val numberInt: Int?,
+        val foldedName: String = foldForMatch(channel.name),
+    )
 
     /** Channels whose name contains the query, or whose number equals it, name matches starting-with first; at most [MAX_CHANNELS]. */
     fun matchChannels(all: List<LiveChannel>, query: String): List<LiveChannel> =
@@ -158,9 +215,15 @@ object SearchRanking {
     fun matchNormalizedChannels(all: List<NormalizedChannel>, query: String): List<LiveChannel> {
         val q = normalize(query)
         if (q.length < MIN_QUERY && q.toIntOrNull() == null) return emptyList()
+        val qFolded = foldForMatch(query)
+        val foldedWords = qFolded.split(' ').filter { it.isNotEmpty() }
         val byNumber = q.toIntOrNull()?.let { n -> all.filter { it.numberInt == n }.map { it.channel } }.orEmpty()
-        val byName = all.filter { it.normalizedName.contains(q) }
-            .sortedBy { if (it.normalizedName.startsWith(q)) 0 else 1 }      // stable: keeps the portal's order inside each group
+        val byName = all.filter { ch ->
+            ch.normalizedName.contains(q) ||
+                (qFolded.isNotEmpty() && ch.foldedName.contains(qFolded)) ||
+                (foldedWords.size >= 2 && foldedWords.all { it in ch.foldedName })
+        }
+            .sortedBy { ch -> if (ch.normalizedName.startsWith(q) || (qFolded.isNotEmpty() && ch.foldedName.startsWith(qFolded))) 0 else 1 }
             .map { it.channel }
         return (byNumber + byName).distinctBy { it.id }.take(MAX_CHANNELS)
     }
@@ -235,11 +298,12 @@ class SearchCatalog(
         localVodLookup: ((query: String, filters: SearchFilters, plan: CategoryPlan, policy: ContentPolicy) -> List<VodItem>?)? = null,
         nowMs: Long = System.currentTimeMillis(),
         trustEmptyLocal: Boolean = false,
+        mergeLocalWithPortal: Boolean = false,
     ): CatalogResult<SearchResults> {
         if (policy.allowedCategoryIds != null && policy.allowedCategoryIds.isEmpty()) {
             return CatalogResult.Ok(SearchResults(emptyList(), emptyList(), emptyList(), note = "No categories are allowed for this profile."))
         }
-        val cacheKey = "${SearchRanking.normalize(query)}\u0001${filters.encode()}\u0001${policy.hashCode()}\u0001${personal != null}"
+        val cacheKey = "${SearchRanking.normalize(query)}\u0001${filters.encode()}\u0001${policy.hashCode()}\u0001${personal != null}\u0001$mergeLocalWithPortal"
         synchronized(resultCache) {
             resultCache[cacheKey]?.takeIf { nowMs - it.atMs < CACHE_TTL_MS }?.let {
                 SearchHooks.event("cache-hit")
@@ -248,7 +312,7 @@ class SearchCatalog(
         }
         val globalCache = mutableListOf<VodItem>()
         var globalFetched = false
-        val first = searchOnce(query, filters, categories, policy, personal, enrich, cachedPrograms, globalCache, onGlobalFetched = { globalFetched = true }, localVodLookup = localVodLookup, trustEmptyLocal = trustEmptyLocal)
+        val first = searchOnce(query, filters, categories, policy, personal, enrich, cachedPrograms, globalCache, onGlobalFetched = { globalFetched = true }, localVodLookup = localVodLookup, trustEmptyLocal = trustEmptyLocal, mergeLocalWithPortal = mergeLocalWithPortal)
         val finalResult: CatalogResult<SearchResults> = if (!filters.isActive) {
             first
         } else {
@@ -261,7 +325,7 @@ class SearchCatalog(
                 var relaxedResult: CatalogResult<SearchResults>? = null
                 if (filters.languages.isNotEmpty() && filters != SearchFilters(languages = filters.languages, scope = filters.scope)) {
                     val langOnly = SearchFilters(languages = filters.languages, scope = filters.scope)
-                    val langRes = (searchOnce(query, langOnly, categories, policy, personal, enrich, cachedPrograms, prefetched = prefetched, localVodLookup = localVodLookup, trustEmptyLocal = trustEmptyLocal) as? CatalogResult.Ok)?.value
+                    val langRes = (searchOnce(query, langOnly, categories, policy, personal, enrich, cachedPrograms, prefetched = prefetched, localVodLookup = localVodLookup, trustEmptyLocal = trustEmptyLocal, mergeLocalWithPortal = mergeLocalWithPortal) as? CatalogResult.Ok)?.value
                     if (langRes != null && !langRes.isEmpty) {
                         SearchHooks.event("relaxed-keep-lang movies=${langRes.movies.size} shows=${langRes.shows.size}")
                         relaxedResult = CatalogResult.Ok(SearchResults(langRes.movies, langRes.shows, langRes.channels, langRes.channelsFailed, note = langRes.note, relaxed = true, programs = langRes.programs))
@@ -270,7 +334,7 @@ class SearchCatalog(
                 if (relaxedResult != null) {
                     relaxedResult
                 } else {
-                    val loose = (searchOnce(query, SearchFilters(), categories, policy, personal, enrich, cachedPrograms, prefetched = prefetched, localVodLookup = localVodLookup, trustEmptyLocal = trustEmptyLocal) as? CatalogResult.Ok)?.value
+                    val loose = (searchOnce(query, SearchFilters(), categories, policy, personal, enrich, cachedPrograms, prefetched = prefetched, localVodLookup = localVodLookup, trustEmptyLocal = trustEmptyLocal, mergeLocalWithPortal = mergeLocalWithPortal) as? CatalogResult.Ok)?.value
                     if (loose == null || loose.isEmpty) first
                     else {
                         SearchHooks.event("relaxed movies=${loose.movies.size} shows=${loose.shows.size}")
@@ -298,6 +362,7 @@ class SearchCatalog(
         prefetched: List<VodItem>? = null,
         localVodLookup: ((query: String, filters: SearchFilters, plan: CategoryPlan, policy: ContentPolicy) -> List<VodItem>?)? = null,
         trustEmptyLocal: Boolean = false,
+        mergeLocalWithPortal: Boolean = false,
     ): CatalogResult<SearchResults> {
         val q = query.trim()
         val effectiveAllowed = policy.allowedCategoryIds?.minus(policy.hiddenCategoryIds)
@@ -377,51 +442,67 @@ class SearchCatalog(
 
         if (filters.scope != SearchScope.LIVE) {
             val localRaw = localVodLookup?.invoke(q, filters, plan, policy)
-            val useLocal = localRaw != null && (localRaw.isNotEmpty() || trustEmptyLocal)
-            if (useLocal) {
+            val useLocalOnly = localRaw != null && !mergeLocalWithPortal && (localRaw.isNotEmpty() || trustEmptyLocal)
+            if (useLocalOnly) {
                 titles += localRaw!!
                 titles.forEach { if (it.categoryId in subsCategories) hinted += it.id }
                 SearchHooks.event("vod path=local-fts hits=${localRaw.size}")
-            } else if (plan.ids == null) {
-                if (prefetched != null) {
-                    titles += prefetched
-                } else {
-                    when (read("*", maxPages)) { null -> return CatalogResult.Failed(LiveCatalog.NOT_CONNECTED); false -> return CatalogResult.Failed(NO_RESULTS); true -> Unit }
-                    runMultiWordFallbackIfNeeded()
-                    globalOut?.addAll(titles)
-                    onGlobalFetched()
-                }
-                titles.retainAll { policy.passesCategory(it.categoryId) }
             } else {
-                // One global search, narrowed by category here.
-                if (prefetched != null) {
-                    titles += prefetched
-                } else {
-                    var matchedCount = 0
-                    when (read("*", GLOBAL_PAGES, stopWhen = { matchedCount >= EARLY_STOP_MATCHES }) { item ->
-                        if (item.categoryId != null && item.categoryId in plan.allIds && policy.passesCategory(item.categoryId) && FilterRules.titleMatchesLanguage(item.name, filters.languages)) {
-                            matchedCount++
-                        }
-                    }) { null -> return CatalogResult.Failed(LiveCatalog.NOT_CONNECTED); false -> return CatalogResult.Failed(NO_RESULTS); true -> Unit }
-                    runMultiWordFallbackIfNeeded()
-                    globalOut?.addAll(titles)
-                    onGlobalFetched()
-                }
-                val carriesCategory = titles.isNotEmpty() && titles.all { it.categoryId != null }
-                if (carriesCategory || titles.isEmpty()) {
-                    titles.retainAll { it.categoryId in plan.allIds && policy.passesCategory(it.categoryId) }
+                // On a partial index, seed local hits so they appear alongside portal matches without shadowing them.
+                if (mergeLocalWithPortal && !localRaw.isNullOrEmpty()) {
+                    titles += localRaw
                     titles.forEach { if (it.categoryId in subsCategories) hinted += it.id }
-                    if (truncated) note = "The portal found more matches than were read; type more of the name to narrow it."
-                    SearchHooks.event("filtered globally categories=${plan.allIds.size}")
-                } else {
-                    // This portal does not say which category a title is in: ask the matching categories one at a time.
-                    titles.clear()
-                    for (category in plan.ids.take(PER_CATEGORY_CAP)) {
-                        if (!policy.passesCategory(category)) continue
-                        val mentionsSubs = category in subsCategories
-                        if (read(category, 1) { if (mentionsSubs) hinted += it.id } == null) return CatalogResult.Failed(LiveCatalog.NOT_CONNECTED)
+                    SearchHooks.event("vod path=local-fts-seed hits=${localRaw.size}")
+                }
+                if (plan.ids == null) {
+                    if (prefetched != null) {
+                        val known = titles.mapTo(HashSet()) { it.id }
+                        titles += prefetched.filter { known.add(it.id) }
+                    } else {
+                        when (read("*", maxPages)) { null -> return CatalogResult.Failed(LiveCatalog.NOT_CONNECTED); false -> return CatalogResult.Failed(NO_RESULTS); true -> Unit }
+                        runMultiWordFallbackIfNeeded()
+                        globalOut?.addAll(titles)
+                        onGlobalFetched()
                     }
-                    if (plan.capped || plan.ids.size > PER_CATEGORY_CAP) note = "Searched the first ${minOf(plan.ids.size, PER_CATEGORY_CAP)} of ${plan.matching} matching categories."
+                    titles.retainAll { policy.passesCategory(it.categoryId) }
+                } else {
+                    // One global search, narrowed by category here.
+                    if (prefetched != null) {
+                        val known = titles.mapTo(HashSet()) { it.id }
+                        titles += prefetched.filter { known.add(it.id) }
+                    } else {
+                        var matchedCount = 0
+                        when (read("*", GLOBAL_PAGES, stopWhen = { matchedCount >= EARLY_STOP_MATCHES }) { item ->
+                            if (item.categoryId != null && item.categoryId in plan.allIds && policy.passesCategory(item.categoryId) && FilterRules.titleMatchesLanguage(item.name, filters.languages)) {
+                                matchedCount++
+                            }
+                        }) { null -> return CatalogResult.Failed(LiveCatalog.NOT_CONNECTED); false -> return CatalogResult.Failed(NO_RESULTS); true -> Unit }
+                        runMultiWordFallbackIfNeeded()
+                        globalOut?.addAll(titles)
+                        onGlobalFetched()
+                    }
+                    val carriesCategory = titles.isNotEmpty() && titles.all { it.categoryId != null }
+                    if (carriesCategory || titles.isEmpty()) {
+                        titles.retainAll { it.categoryId in plan.allIds && policy.passesCategory(it.categoryId) }
+                        titles.forEach { if (it.categoryId in subsCategories) hinted += it.id }
+                        if (truncated) note = "The portal found more matches than were read; type more of the name to narrow it."
+                        SearchHooks.event("filtered globally categories=${plan.allIds.size}")
+                    } else {
+                        // This portal does not say which category a title is in: ask the matching categories one at a time.
+                        val seeded = if (mergeLocalWithPortal && !localRaw.isNullOrEmpty()) localRaw else emptyList()
+                        titles.clear()
+                        titles += seeded
+                        val primaryFallback = fallbackTokens(q).firstOrNull()
+                        for (category in plan.ids.take(PER_CATEGORY_CAP)) {
+                            if (!policy.passesCategory(category)) continue
+                            val mentionsSubs = category in subsCategories
+                            if (read(category, 1) { if (mentionsSubs) hinted += it.id } == null) return CatalogResult.Failed(LiveCatalog.NOT_CONNECTED)
+                            if (primaryFallback != null && titles.count { SearchRanking.explains(it, q) } < MULTI_WORD_FALLBACK_THRESHOLD) {
+                                if (read(category, 1, searchText = primaryFallback) { if (mentionsSubs) hinted += it.id } == null) return CatalogResult.Failed(LiveCatalog.NOT_CONNECTED)
+                            }
+                        }
+                        if (plan.capped || plan.ids.size > PER_CATEGORY_CAP) note = "Searched the first ${minOf(plan.ids.size, PER_CATEGORY_CAP)} of ${plan.matching} matching categories."
+                    }
                 }
             }
         }
@@ -562,7 +643,9 @@ class SearchCatalog(
          * fallback queries when a portal treats `search` as a literal substring.
          */
         internal fun fallbackTokens(query: String): List<String> {
-            val words = SearchRanking.normalize(query).split(' ').filter { it.isNotEmpty() }
+            val norm = SearchRanking.normalize(query)
+            val plain = if (norm.all { it.code < 128 }) norm else Regex("\\p{M}+").replace(java.text.Normalizer.normalize(norm, java.text.Normalizer.Form.NFD), "")
+            val words = plain.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
             if (words.size < 2) return emptyList()
             val distinctive = words.filter { it.length >= 3 && it !in PORTAL_STOPWORDS }.distinct()
             return if (distinctive.isNotEmpty()) {

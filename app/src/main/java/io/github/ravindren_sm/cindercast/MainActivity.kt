@@ -67,7 +67,7 @@ class MainActivity : ComponentActivity() {
                     // Fire TV crawler (.claude/skills/firetv-drive) can name elements. The ids are fixed words such as "search-input".
                     @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
                     Box(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }) {
-                        AppShell(store = store, session = session, onExit = { finish() })
+                        AppShell(store = store, session = session, onExit = { finish() }, showIntro = true)
                     }
                 } else {
                     Box(Modifier.fillMaxSize().background(Tokens.BgCanvas).padding(Spacing.SafeHorizontal)) {

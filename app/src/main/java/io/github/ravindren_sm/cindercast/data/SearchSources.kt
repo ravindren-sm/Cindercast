@@ -124,12 +124,16 @@ class SearchSources(
         private const val MAX_TITLE_ROWS = 60
         private const val FTS_FILTERED_LIMIT = 200
         private const val FILTERED_INDEX_SCAN_LIMIT = 5_000
-        private val TOKEN_REGEX = Regex("[\\p{L}\\p{N}]{2,}")
+        private val TOKEN_REGEX = Regex("[\\p{L}\\p{N}]+")
 
-        /** Builds a safe SQLite FTS4 prefix query (`"tok1* tok2*"`), or null if no searchable tokens exist. */
+        /**
+         * Builds a safe SQLite FTS4 prefix query (`"tok1* tok2*"`), preserving 1-character tokens such as `X` in *X-Men*
+         * or `2` in *Dune 2* when paired with at least one token of length >= 2. Returns null if no 2+-char token exists.
+         */
         fun ftsPrefixQuery(normalized: String): String? {
-            val tokens = TOKEN_REGEX.findAll(normalized).map { "${it.value}*" }.distinct().take(6).toList()
-            return tokens.takeIf { it.isNotEmpty() }?.joinToString(" ")
+            val raw = TOKEN_REGEX.findAll(normalized).map { it.value }.distinct().take(6).toList()
+            if (raw.none { it.length >= 2 }) return null
+            return raw.joinToString(" ") { "${it}*" }
         }
     }
 }

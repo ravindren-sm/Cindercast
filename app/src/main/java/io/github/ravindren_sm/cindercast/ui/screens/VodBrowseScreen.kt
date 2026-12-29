@@ -87,6 +87,29 @@ class BrowseViewStore(private val prefs: android.content.SharedPreferences) {
         val plain = v.sort == BrowseSort.NEWEST && v.genre == null && v.yearFrom == null && v.language == null
         prefs.edit().apply { if (plain) remove(key(kind, categoryId)) else putString(key(kind, categoryId), "${v.sort.name}|${v.genre.orEmpty()}|${v.yearFrom ?: ""}|${v.language.orEmpty()}") }.apply()
     }
+
+    /** Exports all saved per-category browse view preferences (`browse-view-*`) for encrypted backup. */
+    fun exportAll(): Map<String, String> = buildMap {
+        prefs.all.forEach { (k, v) ->
+            if (k.startsWith(PREFIX) && v is String) put(k, v)
+        }
+    }
+
+    /** Imports saved per-category browse view preferences, optionally clearing existing ones first. */
+    fun importAll(entries: Map<String, String>, replaceExisting: Boolean) {
+        val ed = prefs.edit()
+        if (replaceExisting) {
+            prefs.all.keys.filter { it.startsWith(PREFIX) }.forEach { ed.remove(it) }
+        }
+        entries.forEach { (k, v) ->
+            if (k.startsWith(PREFIX)) ed.putString(k, v)
+        }
+        ed.apply()
+    }
+
+    companion object {
+        const val PREFIX = "browse-view-"
+    }
 }
 
 /** State of the category list for one VOD tab. */

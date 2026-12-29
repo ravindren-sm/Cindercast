@@ -78,6 +78,8 @@ class ProfilesModel(
     val kidsAllowedCounts: Map<Long, Int> = emptyMap(),
     val ratingPolicySummary: ((ProfileInfo) -> String)? = null,
     val onEditRatingPolicy: ((ProfileInfo) -> Unit)? = null,
+    /** Called when Back is pressed on a launch-required picker (so the shell can show exit confirmation instead of leaking Back). */
+    val onExitRequest: (() -> Unit)? = null,
 )
 
 private enum class Mode { PICK, MANAGE, EDIT }
@@ -99,7 +101,14 @@ fun ProfilesScreen(model: ProfilesModel, memory: FocusMemory, startInManage: Boo
     var dialog by remember { mutableStateOf<ProfileDialog>(ProfileDialog.None) }
 
     fun back() { when { mode == Mode.EDIT -> mode = Mode.MANAGE; mode == Mode.MANAGE && !startInManage -> mode = Mode.PICK; else -> model.onClose?.invoke() } }
-    BackHandler(enabled = dialog == ProfileDialog.None && (mode != Mode.PICK || model.onClose != null)) { back() }
+    BackHandler(enabled = dialog == ProfileDialog.None) {
+        if (memory.justFinishedEditing()) return@BackHandler
+        if (mode == Mode.PICK && model.onClose == null) {
+            model.onExitRequest?.invoke()
+        } else {
+            back()
+        }
+    }
     LaunchedEffect(mode) {
         withFrameNanos { }
         memory.tryFocus(when (mode) {

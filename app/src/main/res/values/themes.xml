@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="launch_canvas">#0E0D0C</color>
+
+    <style name="Theme.Cindercast" parent="@android:style/Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowBackground">@color/launch_canvas</item>
+    </style>
+</resources>

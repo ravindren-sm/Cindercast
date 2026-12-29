@@ -153,7 +153,13 @@ fun RollbackDialog(
         savedApk = withContext(Dispatchers.IO) { rollbackStorage.findSavedApk(ver) }
     }
 
-    BackHandler(enabled = !downloading) { onClose() }
+    BackHandler(enabled = true) {
+        if (downloading) {
+            downloadMessage = "Wait for the download to finish before closing."
+        } else {
+            onClose()
+        }
+    }
 
     Box(
         Modifier
