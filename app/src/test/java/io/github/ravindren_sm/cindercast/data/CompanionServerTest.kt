@@ -555,6 +555,44 @@ class CompanionServerTest {
     }
 
     @Test
+    fun `CATALOG_IMPORT finishes active upload cleanly when stop() is called mid-transfer`() {
+        val started = java.util.concurrent.CountDownLatch(1)
+        val allowFinish = java.util.concurrent.CountDownLatch(1)
+        val gzPayload = java.io.ByteArrayOutputStream().apply {
+            java.util.zip.GZIPOutputStream(this).use { it.write("{\"t\":\"meta\",\"v\":1}\n".toByteArray(Charsets.UTF_8)) }
+        }.toByteArray()
+        val s = CompanionServer(
+            mode = CompanionMode.CATALOG_IMPORT,
+            port = 0,
+            initialPairingCode = "314159",
+            uploadTempDir = tmp.root,
+            onCatalogUploaded = { _, _, _ ->
+                started.countDown()
+                allowFinish.await(5, TimeUnit.SECONDS)
+                Result.success("Completed gracefully.")
+            },
+        ).also { server = it }
+        s.start()
+        val port = s.actualPort
+        val respFuture = java.util.concurrent.CompletableFuture.supplyAsync {
+            client.newCall(
+                Request.Builder().url("http://127.0.0.1:$port/submit")
+                    .header("X-Pairing-Code", "314159")
+                    .post(gzPayload.toRequestBody("application/octet-stream".toMediaType()))
+                    .build(),
+            ).execute().use { it.code to it.body!!.string() }
+        }
+        assertTrue("Upload handler should start", started.await(5, TimeUnit.SECONDS))
+        // Stop server while upload handler is in flight (simulates ON_STOP / sleep).
+        s.stop()
+        assertEquals(CompanionStatus.Stopped, s.status)
+        allowFinish.countDown()
+        val (code, body) = respFuture.get(5, TimeUnit.SECONDS)
+        assertEquals(200, code)
+        assertEquals("Completed gracefully.", body)
+    }
+
+    @Test
     fun `discoverLanIpv4 never returns loopback`() {
         val ip = CompanionServer.discoverLanIpv4()
         if (ip != null) {

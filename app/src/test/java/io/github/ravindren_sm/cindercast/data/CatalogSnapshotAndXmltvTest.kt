@@ -119,6 +119,7 @@ class CatalogSnapshotAndXmltvTest {
         var importedChannels = emptyList<LiveChannel>()
         var importedGuides = emptyList<Pair<LiveChannel, List<EpgProgramme>>>()
 
+        var txWrapped = false
         val result = CatalogSnapshotCodec.importFromFile(
             sourceFile = snapshotFile,
             catalogDao = dstDb.catalogIndex(),
@@ -126,6 +127,7 @@ class CatalogSnapshotAndXmltvTest {
             mode = CatalogImportMode.REPLACE,
             expectedPortalFp = "fp-portal-a",
             nowSec = nowSec,
+            runInTransaction = { block -> txWrapped = true; block() },
             onVodCategories = { importedVodCats = it },
             onLiveGenres = { importedLiveGenres = it },
             onChannels = { importedChannels = it },
@@ -135,6 +137,7 @@ class CatalogSnapshotAndXmltvTest {
             },
         )
         assertTrue(result.isSuccess)
+        assertTrue(txWrapped)
         val summary = result.getOrThrow()
         assertEquals(2, summary.titles)
         assertEquals(1, summary.tags)
@@ -339,7 +342,7 @@ class CatalogSnapshotAndXmltvTest {
                         memory = memory,
                         cacheDir = tmp.root,
                         summaryLine = "On device: 0 titles cached.",
-                        onImportFile = { _, _, _ -> Result.success("ok") },
+                        onImportFile = { _, _, _, _ -> Result.success("ok") },
                         onExportFile = { Result.failure(IllegalStateException("none")) },
                         onClose = { closed = true; openState.value = false },
                         companionPort = 0,

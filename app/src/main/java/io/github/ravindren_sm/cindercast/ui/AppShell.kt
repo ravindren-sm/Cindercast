@@ -19,7 +19,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.room.withTransaction
 import androidx.lifecycle.Lifecycle
+import androidx.room.withTransaction
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.runtime.key
@@ -1060,7 +1062,7 @@ fun AppShell(
     // While the title index is building keep this window awake, or the screensaver would stop the crawl (the app releases its
     // portal session when it is not in front). A flag on this app's own window: no device setting changes.
     val rootView = androidx.compose.ui.platform.LocalView.current
-    androidx.compose.runtime.SideEffect { rootView.keepScreenOn = indexer.status.enabled && !indexer.status.complete }
+    androidx.compose.runtime.SideEffect { rootView.keepScreenOn = (indexer.status.enabled && !indexer.status.complete) || settingsModal is SettingsModal.CatalogTransfer }
     LaunchedEffect(portalUrl) { if (portalUrl.isNotBlank()) withContext(Dispatchers.IO) { indexer.onPortalChanged(portalUrl) } }
     LaunchedEffect(indexer) { withContext(Dispatchers.IO) { indexer.refreshStatus() } }
     LaunchedEffect(indexer, indexTick) { if (indexer.enabled) withContext(Dispatchers.IO) { indexer.run { canIndex.get() && activityGate.isQuiet() } } }
@@ -2317,7 +2319,7 @@ fun AppShell(
                 summaryLine = summaryText,
                 companionPort = companionPort,
                 onCompanionServerChange = onCompanionServerChange,
-                onImportFile = { fileName, file, replaceExisting ->
+                onImportFile = { fileName, file, replaceExisting, onProgress ->
                     withContext(Dispatchers.IO) {
                         val lower = fileName.lowercase()
                         val isXml = lower.endsWith(".xml") || lower.endsWith(".xml.gz") ||
@@ -2355,6 +2357,8 @@ fun AppShell(
                                 mode = importMode,
                                 expectedPortalFp = portalFp,
                                 knownChannels = known,
+                                runInTransaction = { block -> effectiveDb.withTransaction { block() } },
+                                onProgress = onProgress,
                                 onVodCategories = { cats -> vodCatalog.seedCategories(cats) },
                                 onLiveGenres = { genres -> liveCatalog.seedGenres(genres) },
                                 onChannels = { chans -> searchCatalog.seedChannels(chans) },

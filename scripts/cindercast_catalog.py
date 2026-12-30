@@ -757,7 +757,7 @@ def cmd_push(args):
     host = _resolve_tv_host(args.host)
     size = file_path.stat().st_size
 
-    conn = http.client.HTTPConnection(host, args.port, timeout=180)
+    conn = http.client.HTTPConnection(host, args.port, timeout=300)
     try:
         conn.putrequest("POST", "/submit")
         conn.putheader("Host", f"{host}:{args.port}")
@@ -794,7 +794,7 @@ def cmd_export(args):
     tmp_path = out_path.with_suffix(out_path.suffix + ".tmp")
 
     payload = urllib.parse.urlencode({"pairingCode": code, "format": args.format}).encode("utf-8")
-    conn = http.client.HTTPConnection(host, args.port, timeout=180)
+    conn = http.client.HTTPConnection(host, args.port, timeout=300)
     try:
         conn.request(
             "POST",

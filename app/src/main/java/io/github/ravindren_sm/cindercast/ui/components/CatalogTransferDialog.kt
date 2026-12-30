@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -27,11 +28,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -48,6 +51,7 @@ import io.github.ravindren_sm.cindercast.ui.theme.Radii
 import io.github.ravindren_sm.cindercast.ui.theme.Spacing
 import io.github.ravindren_sm.cindercast.ui.theme.Tokens
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -63,7 +67,7 @@ fun CatalogTransferDialog(
     memory: FocusMemory,
     cacheDir: File,
     summaryLine: String,
-    onImportFile: suspend (fileName: String, file: File, replaceExisting: Boolean) -> Result<String>,
+    onImportFile: suspend (fileName: String, file: File, replaceExisting: Boolean, onProgress: (Int) -> Unit) -> Result<String>,
     onExportFile: suspend (format: CatalogExportFormat) -> Result<Pair<String, File>>,
     onClose: () -> Unit,
     companionPort: Int = CompanionServer.DEFAULT_PORT,
@@ -78,6 +82,7 @@ fun CatalogTransferDialog(
     var sessionNonce by remember { mutableIntStateOf(0) }
     var companionServer by remember { mutableStateOf<CompanionServer?>(null) }
     val lifecycleOwner = LocalLifecycleOwner.current
+    val uiScope = rememberCoroutineScope()
 
     DisposableEffect(mode, sessionNonce, lifecycleOwner, companionPort) {
         var sessionDone = false
@@ -95,7 +100,13 @@ fun CatalogTransferDialog(
                         statusMessage = "Importing $fileName…"
                     }
                     val res = try {
-                        onImportFile(fileName, file, replace)
+                        onImportFile(fileName, file, replace) { count ->
+                            uiScope.launch(Dispatchers.Main) {
+                                if (busy) {
+                                    statusMessage = "Importing $fileName… (%,d titles)".format(count)
+                                }
+                            }
+                        }
                     } catch (e: Exception) {
                         Result.failure(e)
                     }
@@ -162,7 +173,7 @@ fun CatalogTransferDialog(
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_START -> if (!sessionDone) server.start()
-                Lifecycle.Event.ON_STOP -> server.stop()
+                Lifecycle.Event.ON_STOP -> if (busy) server.stopAccepting() else server.stop()
                 else -> Unit
             }
         }
@@ -198,7 +209,8 @@ fun CatalogTransferDialog(
         ) {
             Column(
                 Modifier
-                    .width(920.dp)
+                    .fillMaxWidth(0.86f)
+                    .widthIn(max = 800.dp)
                     .heightIn(max = 860.dp)
                     .clip(RoundedCornerShape(Radii.Lg))
                     .background(Tokens.Surface1)
@@ -239,18 +251,22 @@ fun CatalogTransferDialog(
                         ) {
                             Row(
                                 Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                horizontalArrangement = Arrangement.spacedBy(Spacing.S3),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
                                     "Open ${status.displayUrl}",
                                     style = Tokens.BodyLarge,
                                     color = Tokens.AccentPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
                                 )
                                 Text(
                                     "Code: ${status.pairingCode}",
                                     style = Tokens.TitleMedium.copy(fontFeatureSettings = "tnum"),
                                     color = Tokens.TextPrimary,
+                                    maxLines = 1,
                                 )
                             }
                             Text(
@@ -281,7 +297,7 @@ fun CatalogTransferDialog(
                             Modifier.fillMaxWidth().padding(horizontal = Spacing.S2, vertical = Spacing.S1),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text("Import mode", style = Tokens.Body, color = Tokens.TextSecondary, modifier = Modifier.width(240.dp))
+                            Text("Import mode", style = Tokens.Body, color = Tokens.TextSecondary, modifier = Modifier.width(180.dp))
                             Text(
                                 if (replaceExisting) "Replace local index (recommended)" else "Merge into existing index",
                                 style = Tokens.BodyLarge,

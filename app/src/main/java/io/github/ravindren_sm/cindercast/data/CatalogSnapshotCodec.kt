@@ -56,7 +56,7 @@ data class CatalogSnapshotSummary(
 object CatalogSnapshotCodec {
     const val FORMAT_VERSION = 1
     const val FILE_EXTENSION = ".cindercast-catalog.gz"
-    const val BATCH_SIZE = 500
+    const val BATCH_SIZE = 2_000
     const val MAX_EPG_PER_CHANNEL = 120
     const val MAX_DECOMPRESSED_BYTES = 256L * 1024 * 1024
     private const val RECENT_EPG_LOOKBACK_SEC = 6L * 3600L
@@ -258,6 +258,8 @@ object CatalogSnapshotCodec {
         knownChannels: List<LiveChannel> = emptyList(),
         nowSec: Long = System.currentTimeMillis() / 1000L,
         maxDecompressedBytes: Long = MAX_DECOMPRESSED_BYTES,
+        runInTransaction: suspend (suspend () -> Unit) -> Unit = { it() },
+        onProgress: (Int) -> Unit = {},
         onVodCategories: (List<VodCategory>) -> Unit = {},
         onLiveGenres: (List<LiveGenre>) -> Unit = {},
         onChannels: (List<LiveChannel>) -> Unit = {},
@@ -283,11 +285,6 @@ object CatalogSnapshotCodec {
                     val fileFp = meta.str("portalFp").orEmpty()
                     val fpMismatch = expectedPortalFp.isNotEmpty() && fileFp.isNotEmpty() && fileFp != expectedPortalFp
                     val metaComplete = meta.bool("complete") ?: true
-
-                    if (mode == CatalogImportMode.REPLACE) {
-                        catalogDao.clearTitles()
-                        catalogDao.clearProgress()
-                    }
 
                     val vodCategories = ArrayList<VodCategory>()
                     val liveGenres = ArrayList<LiveGenre>()
@@ -324,135 +321,144 @@ object CatalogSnapshotCodec {
 
                     var progressCount = 0
                     var allProgressDone = true
+                    var finalProgressCount = 0
 
-                    while (true) {
-                        val line = reader.readLine() ?: break
-                        if (line.isBlank()) continue
-                        val obj = parseObject(line) ?: continue
-                        when (obj.str("t")) {
-                            "vcat" -> {
-                                val id = obj.str("id") ?: continue
-                                val title = obj.str("title") ?: continue
-                                vodCategories += VodCategory(id, title)
-                            }
-                            "lgen" -> {
-                                val id = obj.str("id") ?: continue
-                                val title = obj.str("title") ?: continue
-                                liveGenres += LiveGenre(id, title)
-                            }
-                            "chan" -> {
-                                val id = obj.str("id") ?: continue
-                                val name = obj.str("n") ?: continue
-                                channels += LiveChannel(
-                                    id = id,
-                                    number = obj.str("num").orEmpty(),
-                                    name = name,
-                                    cmd = obj.str("c"),
-                                    logo = obj.str("logo"),
-                                    tvArchive = obj.bool("arc") ?: false,
-                                    tvArchiveDurationHours = (obj.int("arch") ?: 0).coerceAtLeast(0),
-                                )
-                            }
-                            "title" -> {
-                                val id = obj.str("id") ?: continue
-                                val name = obj.str("n") ?: continue
-                                val kind = if (obj.str("k") == "SHOW") "SHOW" else "MOVIE"
-                                val catId = obj.str("cat").orEmpty()
-                                titleBatch += CatalogTitleEntity(
-                                    kind = kind,
-                                    id = id,
-                                    name = name,
-                                    nameKey = SearchRanking.normalize(name),
-                                    year = obj.str("y"),
-                                    posterUri = obj.str("p"),
-                                    cmd = obj.str("c"),
-                                    age = obj.str("a"),
-                                    categoryId = catId,
-                                    imdbRating = obj.dbl("imdb"),
-                                    kinopoiskRating = obj.dbl("kp"),
-                                    genres = obj.str("g"),
-                                    ord = obj.int("ord") ?: 0,
-                                )
-                                if (catId.isNotEmpty()) {
-                                    categoryCounts[catId] = (categoryCounts[catId] ?: 0) + 1
+                    runInTransaction {
+                        if (mode == CatalogImportMode.REPLACE) {
+                            catalogDao.clearTitles()
+                            catalogDao.clearProgress()
+                        }
+
+                        while (true) {
+                            val line = reader.readLine() ?: break
+                            if (line.isBlank()) continue
+                            val obj = parseObject(line) ?: continue
+                            when (obj.str("t")) {
+                                "vcat" -> {
+                                    val id = obj.str("id") ?: continue
+                                    val title = obj.str("title") ?: continue
+                                    vodCategories += VodCategory(id, title)
                                 }
-                                titlesCount++
-                                if (titleBatch.size >= BATCH_SIZE) flushTitles()
-                            }
-                            "prog" -> {
-                                val catId = obj.str("cat") ?: continue
-                                val done = obj.bool("done") ?: false
-                                if (!done) allProgressDone = false
-                                progressRows += IndexProgressEntity(
-                                    categoryId = catId,
-                                    nextPage = (obj.int("next") ?: 1).coerceAtLeast(1),
-                                    totalItems = (obj.int("total") ?: 0).coerceAtLeast(0),
-                                    done = done,
-                                )
-                                progressCount++
-                                if (progressRows.size >= BATCH_SIZE) flushProgress()
-                            }
-                            "tag" -> {
-                                val id = obj.str("id") ?: continue
-                                val kind = if (obj.str("k") == "SHOW") "SHOW" else "MOVIE"
-                                val tmdbId = obj.lng("tmdb") ?: continue
-                                tagBatch += TitleTagEntity(
-                                    kind = kind,
-                                    id = id,
-                                    tmdbId = tmdbId,
-                                    certLabel = obj.str("cl"),
-                                    certAge = obj.int("ca"),
-                                    genres = obj.str("g"),
-                                    language = obj.str("lang"),
-                                    rating = obj.dbl("r"),
-                                    keywords = obj.str("kw"),
-                                    flagged = obj.bool("fl") ?: false,
-                                    taggedAt = obj.lng("at") ?: (nowSec * 1000L),
-                                    imdbId = obj.str("iid"),
-                                    imdbScore = obj.dbl("is"),
-                                    imdbVotes = obj.int("iv"),
-                                )
-                                tagsCount++
-                                if (tagBatch.size >= BATCH_SIZE) flushTags()
-                            }
-                            "epg" -> {
-                                val chId = obj.str("ch") ?: continue
-                                val name = obj.str("n") ?: continue
-                                val start = obj.lng("s") ?: continue
-                                val stop = obj.lng("e") ?: continue
-                                if (stop <= start || stop <= nowSec - RECENT_EPG_LOOKBACK_SEC) continue
-                                val list = epgByChannel.getOrPut(chId) { ArrayList() }
-                                if (list.size < MAX_EPG_PER_CHANNEL) {
-                                    list += EpgProgramme(
-                                        id = obj.str("id"),
+                                "lgen" -> {
+                                    val id = obj.str("id") ?: continue
+                                    val title = obj.str("title") ?: continue
+                                    liveGenres += LiveGenre(id, title)
+                                }
+                                "chan" -> {
+                                    val id = obj.str("id") ?: continue
+                                    val name = obj.str("n") ?: continue
+                                    channels += LiveChannel(
+                                        id = id,
+                                        number = obj.str("num").orEmpty(),
                                         name = name,
-                                        description = obj.str("d"),
-                                        category = obj.str("cat"),
-                                        startSec = start,
-                                        stopSec = stop,
-                                        markArchive = obj.bool("arc") ?: false,
+                                        cmd = obj.str("c"),
+                                        logo = obj.str("logo"),
+                                        tvArchive = obj.bool("arc") ?: false,
+                                        tvArchiveDurationHours = (obj.int("arch") ?: 0).coerceAtLeast(0),
                                     )
                                 }
+                                "title" -> {
+                                    val id = obj.str("id") ?: continue
+                                    val name = obj.str("n") ?: continue
+                                    val kind = if (obj.str("k") == "SHOW") "SHOW" else "MOVIE"
+                                    val catId = obj.str("cat").orEmpty()
+                                    titleBatch += CatalogTitleEntity(
+                                        kind = kind,
+                                        id = id,
+                                        name = name,
+                                        nameKey = SearchRanking.normalize(name),
+                                        year = obj.str("y"),
+                                        posterUri = obj.str("p"),
+                                        cmd = obj.str("c"),
+                                        age = obj.str("a"),
+                                        categoryId = catId,
+                                        imdbRating = obj.dbl("imdb"),
+                                        kinopoiskRating = obj.dbl("kp"),
+                                        genres = obj.str("g"),
+                                        ord = obj.int("ord") ?: 0,
+                                    )
+                                    if (catId.isNotEmpty()) {
+                                        categoryCounts[catId] = (categoryCounts[catId] ?: 0) + 1
+                                    }
+                                    titlesCount++
+                                    if (titlesCount % 10_000 == 0) onProgress(titlesCount)
+                                    if (titleBatch.size >= BATCH_SIZE) flushTitles()
+                                }
+                                "prog" -> {
+                                    val catId = obj.str("cat") ?: continue
+                                    val done = obj.bool("done") ?: false
+                                    if (!done) allProgressDone = false
+                                    progressRows += IndexProgressEntity(
+                                        categoryId = catId,
+                                        nextPage = (obj.int("next") ?: 1).coerceAtLeast(1),
+                                        totalItems = (obj.int("total") ?: 0).coerceAtLeast(0),
+                                        done = done,
+                                    )
+                                    progressCount++
+                                    if (progressRows.size >= BATCH_SIZE) flushProgress()
+                                }
+                                "tag" -> {
+                                    val id = obj.str("id") ?: continue
+                                    val kind = if (obj.str("k") == "SHOW") "SHOW" else "MOVIE"
+                                    val tmdbId = obj.lng("tmdb") ?: continue
+                                    tagBatch += TitleTagEntity(
+                                        kind = kind,
+                                        id = id,
+                                        tmdbId = tmdbId,
+                                        certLabel = obj.str("cl"),
+                                        certAge = obj.int("ca"),
+                                        genres = obj.str("g"),
+                                        language = obj.str("lang"),
+                                        rating = obj.dbl("r"),
+                                        keywords = obj.str("kw"),
+                                        flagged = obj.bool("fl") ?: false,
+                                        taggedAt = obj.lng("at") ?: (nowSec * 1000L),
+                                        imdbId = obj.str("iid"),
+                                        imdbScore = obj.dbl("is"),
+                                        imdbVotes = obj.int("iv"),
+                                    )
+                                    tagsCount++
+                                    if (tagBatch.size >= BATCH_SIZE) flushTags()
+                                }
+                                "epg" -> {
+                                    val chId = obj.str("ch") ?: continue
+                                    val name = obj.str("n") ?: continue
+                                    val start = obj.lng("s") ?: continue
+                                    val stop = obj.lng("e") ?: continue
+                                    if (stop <= start || stop <= nowSec - RECENT_EPG_LOOKBACK_SEC) continue
+                                    val list = epgByChannel.getOrPut(chId) { ArrayList() }
+                                    if (list.size < MAX_EPG_PER_CHANNEL) {
+                                        list += EpgProgramme(
+                                            id = obj.str("id"),
+                                            name = name,
+                                            description = obj.str("d"),
+                                            category = obj.str("cat"),
+                                            startSec = start,
+                                            stopSec = stop,
+                                            markArchive = obj.bool("arc") ?: false,
+                                        )
+                                    }
+                                }
                             }
                         }
-                    }
 
-                    flushTitles()
-                    flushTags()
-                    flushProgress()
+                        flushTitles()
+                        flushTags()
+                        flushProgress()
 
-                    val finalProgressCount = if (progressCount == 0 && titlesCount > 0 && categoryCounts.isNotEmpty()) {
-                        val synthetic = categoryCounts.map { (catId, count) ->
-                            IndexProgressEntity(categoryId = catId, nextPage = 2, totalItems = count, done = true)
+                        finalProgressCount = if (progressCount == 0 && titlesCount > 0 && categoryCounts.isNotEmpty()) {
+                            val synthetic = categoryCounts.map { (catId, count) ->
+                                IndexProgressEntity(categoryId = catId, nextPage = 2, totalItems = count, done = true)
+                            }
+                            synthetic.chunked(BATCH_SIZE).forEach { catalogDao.putProgressAll(it) }
+                            synthetic.size
+                        } else {
+                            progressCount
                         }
-                        synthetic.chunked(BATCH_SIZE).forEach { catalogDao.putProgressAll(it) }
-                        synthetic.size
-                    } else {
-                        progressCount
-                    }
 
-                    if (titlesCount > 0) {
-                        runCatching { catalogDao.optimizeFts() }
+                        if (titlesCount > 0) {
+                            runCatching { catalogDao.optimizeFts() }
+                        }
                     }
 
                     if (vodCategories.isNotEmpty()) onVodCategories(vodCategories)

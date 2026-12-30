@@ -91,6 +91,7 @@ class CompanionServer(
 
     private val running = AtomicBoolean(false)
     private val submissionAccepted = AtomicBoolean(false)
+    private val activeTransfers = java.util.concurrent.atomic.AtomicInteger(0)
     private val lock = Any()
     private var serverSocket: ServerSocket? = null
     private var acceptThread: Thread? = null
@@ -171,7 +172,11 @@ class CompanionServer(
             status = CompanionStatus.Stopped
         }
         runCatching { ss?.close() }
-        runCatching { pool?.shutdownNow() }
+        if (activeTransfers.get() > 0) {
+            runCatching { pool?.shutdown() }
+        } else {
+            runCatching { pool?.shutdownNow() }
+        }
         if (thread != null && thread !== Thread.currentThread()) {
             runCatching { thread.join(300) }
         }
@@ -244,6 +249,10 @@ class CompanionServer(
             }
         } catch (_: SocketTimeoutException) {
             // Timed out waiting on slow/idle client; close quietly.
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        } catch (_: kotlinx.coroutines.CancellationException) {
+            // Server stopped while coroutine was waiting.
         } catch (_: IOException) {
             // Client disconnected.
         } finally {
@@ -416,7 +425,12 @@ class CompanionServer(
                     respond(409, "Conflict", "Download already completed.")
                     return
                 }
-                val exportRes = runBlocking { catalogExportProvider(format) }
+                activeTransfers.incrementAndGet()
+                val exportRes = try {
+                    runBlocking { catalogExportProvider(format) }
+                } finally {
+                    activeTransfers.decrementAndGet()
+                }
                 val pair = exportRes.getOrNull()
                 if (pair == null) {
                     submissionAccepted.set(false)
@@ -564,7 +578,12 @@ class CompanionServer(
                 writeResponse(output, 409, "Conflict", "text/plain; charset=utf-8", "Catalog transfer already completed.")
                 return
             }
-            val imported = runBlocking { onCatalogUploaded(safeName, tempFile, replaceExisting) }
+            activeTransfers.incrementAndGet()
+            val imported = try {
+                runBlocking { onCatalogUploaded(safeName, tempFile, replaceExisting) }
+            } finally {
+                activeTransfers.decrementAndGet()
+            }
             if (imported.isSuccess) {
                 synchronized(authLock) { authState = PairingAuthState.Accepted }
                 stopAccepting()
@@ -1059,7 +1078,7 @@ class CompanionServer(
         const val MIN_BACKUP_BYTES = 25
         const val SOCKET_TIMEOUT_MS = 5_000
         const val BACKUP_SOCKET_TIMEOUT_MS = 30_000
-        const val CATALOG_SOCKET_TIMEOUT_MS = 120_000
+        const val CATALOG_SOCKET_TIMEOUT_MS = 300_000
         private const val STREAM_BUFFER_BYTES = 32 * 1024
         const val MAX_FAILED_ATTEMPTS = 5
         const val MAX_TOTAL_FAILURES = 15
