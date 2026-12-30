@@ -233,6 +233,31 @@ class StalkerSession:
         self.signature = secrets.get("SIGNATURE", "").strip()
         self.token = None
         self.last_reauth = 0.0
+        self.last_watchdog = time.monotonic()
+        self._conn = None
+        self._conn_origin = None
+
+    def close(self):
+        if self._conn is not None:
+            try:
+                self._conn.close()
+            except Exception:
+                pass
+            self._conn = None
+            self._conn_origin = None
+
+    def _ensure_conn(self, scheme: str, netloc: str):
+        origin = (scheme.lower(), netloc.lower())
+        if self._conn is not None and self._conn_origin == origin:
+            return self._conn
+        self.close()
+        if origin[0] == "https":
+            conn = http.client.HTTPSConnection(netloc, timeout=self.timeout)
+        else:
+            conn = http.client.HTTPConnection(netloc, timeout=self.timeout)
+        self._conn = conn
+        self._conn_origin = origin
+        return conn
 
     def _device_params(self) -> dict:
         p = {}
@@ -252,6 +277,7 @@ class StalkerSession:
             "Referer": self.portal_url,
             "Cookie": f"mac={urllib.parse.quote(self.mac, safe='')}; stb_lang=en; timezone=UTC",
             "Accept": "*/*",
+            "Connection": "keep-alive",
         }
         if self.identity == "mag":
             h["X-User-Agent"] = MAG_XUA
@@ -262,21 +288,73 @@ class StalkerSession:
     def _raw_call(self, params: dict, max_bytes: int = 16 * 1024 * 1024):
         q = dict(params)
         q["JsHttpRequest"] = "1-xml"
-        url = f"{self.endpoint}?{urllib.parse.urlencode(q)}"
-        req = urllib.request.Request(url, headers=self._headers(), method="GET")
-        with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-            raw = resp.read(max_bytes + 1)
-            if len(raw) > max_bytes:
-                raise RuntimeError("Portal response exceeded byte cap.")
-            text = raw.decode("utf-8", errors="replace")
-            if "Authorization failed" in text and not text.lstrip().startswith("{"):
-                return None, True
-            payload = json.loads(text)
-            if isinstance(payload, dict) and "js" in payload:
-                return payload["js"], False
-            return None, False
+        target_url = f"{self.endpoint}?{urllib.parse.urlencode(q)}"
+        backoffs = (2.0, 5.0)
+        redirects = 0
+        attempt = 0
+
+        while True:
+            u = urllib.parse.urlsplit(target_url)
+            path = u.path or "/"
+            if u.query:
+                path = f"{path}?{u.query}"
+            try:
+                conn = self._ensure_conn(u.scheme, u.netloc)
+                conn.request("GET", path, headers=self._headers())
+                resp = conn.getresponse()
+                status = resp.status
+                if status in (301, 302, 307, 308):
+                    loc = resp.getheader("Location")
+                    resp.read(64 * 1024)
+                    if not loc or redirects >= 3:
+                        raise RuntimeError(f"Portal redirect failed (HTTP {status}).")
+                    redirects += 1
+                    target_url = urllib.parse.urljoin(target_url, loc)
+                    nu = urllib.parse.urlsplit(target_url)
+                    if nu.path:
+                        self.endpoint = f"{nu.scheme}://{nu.netloc}{nu.path}"
+                    continue
+
+                if status == 429 or status >= 500:
+                    resp.read(64 * 1024)
+                    if attempt < len(backoffs):
+                        delay = backoffs[attempt]
+                        attempt += 1
+                        self.close()
+                        time.sleep(delay)
+                        continue
+                    raise RuntimeError(f"Portal returned HTTP {status}.")
+
+                chunks = []
+                total = 0
+                while True:
+                    chunk = resp.read(65536)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > max_bytes:
+                        self.close()
+                        raise RuntimeError("Portal response exceeded byte cap.")
+                    chunks.append(chunk)
+                raw = b"".join(chunks)
+                text = raw.decode("utf-8", errors="replace")
+                if "Authorization failed" in text and not text.lstrip().startswith("{"):
+                    return None, True
+                payload = json.loads(text)
+                if isinstance(payload, dict) and "js" in payload:
+                    return payload["js"], False
+                return None, False
+            except (http.client.HTTPException, OSError, TimeoutError) as exc:
+                self.close()
+                if attempt < len(backoffs):
+                    delay = backoffs[attempt]
+                    attempt += 1
+                    time.sleep(delay)
+                    continue
+                raise RuntimeError(f"Portal connection error ({type(exc).__name__}).")
 
     def authenticate(self):
+        self.close()
         hs_params = {"type": "stb", "action": "handshake", "token": ""}
         hs_params.update(self._device_params())
         js, _ = self._raw_call(hs_params, max_bytes=256 * 1024)
@@ -299,8 +377,25 @@ class StalkerSession:
         status = str(prof.get("status", ""))
         if status != "0":
             raise RuntimeError(f"Portal rejected profile (status {status or '?'}).")
+        self.last_watchdog = time.monotonic()
+
+    def _maybe_watchdog(self):
+        if not self.token:
+            return
+        if time.monotonic() - self.last_watchdog >= 90.0:
+            self.last_watchdog = time.monotonic()
+            try:
+                _, auth_failed = self._raw_call(
+                    {"type": "watchdog", "action": "get_events", "init": "0", "cur_play_type": "1", "event_active_id": "0"},
+                    max_bytes=128 * 1024,
+                )
+                if auth_failed:
+                    self.authenticate()
+            except Exception:
+                pass
 
     def call(self, params: dict, max_bytes: int = 16 * 1024 * 1024):
+        self._maybe_watchdog()
         js, auth_failed = self._raw_call(params, max_bytes=max_bytes)
         if auth_failed:
             now = time.monotonic()

@@ -47,6 +47,8 @@ scripts/stream_down
 # Local tooling
 .claude/
 .agents/
+__pycache__/
+*.pyc
 
 # Build output
 build/
