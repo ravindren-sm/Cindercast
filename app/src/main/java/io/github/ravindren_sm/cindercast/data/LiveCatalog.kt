@@ -26,6 +26,16 @@ class LiveCatalog(
 ) {
     @Volatile private var cachedGenres: List<LiveGenre>? = null
 
+    /** Seeds live TV genres from an imported catalog snapshot and persists them to the encrypted cache. */
+    fun seedGenres(genres: List<LiveGenre>) {
+        if (genres.isEmpty()) return
+        val all = if (genres.any { it.id == ALL_ID }) genres else listOf(LiveGenre(ALL_ID, ALL_TITLE)) + genres
+        cachedGenres = all
+        if (categoryStore != null && portalFp.isNotEmpty()) {
+            runCatching { categoryStore?.saveLiveGenres(portalFp, all, nowMillis()) }
+        }
+    }
+
     /** Genres, always starting with an "All channels" entry (id "*") even if the portal omits one. */
     fun genres(priority: PortalPriority = PortalPriority.INTERACTIVE): CatalogResult<List<LiveGenre>> {
         cachedGenres?.let { return CatalogResult.Ok(it) }

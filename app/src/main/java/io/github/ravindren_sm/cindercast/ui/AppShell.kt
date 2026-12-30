@@ -162,6 +162,8 @@ import io.github.ravindren_sm.cindercast.ui.screens.PinnedCustomGroupRow
 import io.github.ravindren_sm.cindercast.ui.components.BackupDestination
 import io.github.ravindren_sm.cindercast.ui.components.BackupDialog
 import io.github.ravindren_sm.cindercast.ui.components.BackupDialogMode
+import io.github.ravindren_sm.cindercast.ui.components.CatalogTransferDialog
+import io.github.ravindren_sm.cindercast.ui.components.CatalogTransferMode
 import io.github.ravindren_sm.cindercast.ui.components.CornerMiniPlayer
 import io.github.ravindren_sm.cindercast.ui.components.MINI_PLAYER_EXPAND_ID
 import io.github.ravindren_sm.cindercast.ui.components.ReminderToastOverlay
@@ -238,6 +240,7 @@ private sealed interface SettingsModal {
     data object TagKey : SettingsModal
     data object Weather : SettingsModal
     data class Backup(val mode: BackupDialogMode, val returnToRollback: Boolean) : SettingsModal
+    data class CatalogTransfer(val mode: CatalogTransferMode) : SettingsModal
     data object Rollback : SettingsModal
 }
 
@@ -1836,6 +1839,16 @@ fun AppShell(
                             settingsModal = SettingsModal.Backup(BackupDialogMode.RESTORE, returnToRollback = false)
                         }
                     },
+                    onImportCatalog = {
+                        requireAdultOrPin("Enter the PIN to import catalog data") {
+                            settingsModal = SettingsModal.CatalogTransfer(CatalogTransferMode.IMPORT)
+                        }
+                    },
+                    onExportCatalog = {
+                        requireAdultOrPin("Enter the PIN to export catalog data") {
+                            settingsModal = SettingsModal.CatalogTransfer(CatalogTransferMode.EXPORT)
+                        }
+                    },
                     onInstallUpdate = if ((updateStatus as? UpdateStatus.Available)?.apkUrl != null) ({
                         val avail = updateStatus as? UpdateStatus.Available
                         if (avail?.apkUrl != null && updateInstallState !is UpdateInstallState.Downloading) {
@@ -2286,6 +2299,142 @@ fun AppShell(
                     val goBackToRollback = (settingsModal as? SettingsModal.Backup)?.returnToRollback == true
                     settingsModal = if (goBackToRollback) SettingsModal.Rollback else SettingsModal.None
                 },
+            )
+        }
+        (settingsModal as? SettingsModal.CatalogTransfer)?.let { catalogModal ->
+            val currentTitles = indexer.status.titles
+            val currentGuides = guideLoader.cachedGuides().size
+            val summaryText = when {
+                currentTitles > 0 && currentGuides > 0 -> "On device: %,d titles · %,d channel guides cached.".format(currentTitles, currentGuides)
+                currentTitles > 0 -> "On device: %,d titles cached.".format(currentTitles)
+                currentGuides > 0 -> "On device: %,d channel guides cached.".format(currentGuides)
+                else -> "No local catalog titles indexed yet."
+            }
+            CatalogTransferDialog(
+                mode = catalogModal.mode,
+                memory = memory,
+                cacheDir = appContext.cacheDir,
+                summaryLine = summaryText,
+                companionPort = companionPort,
+                onCompanionServerChange = onCompanionServerChange,
+                onImportFile = { fileName, file, replaceExisting ->
+                    withContext(Dispatchers.IO) {
+                        val lower = fileName.lowercase()
+                        val isXml = lower.endsWith(".xml") || lower.endsWith(".xml.gz") ||
+                            io.github.ravindren_sm.cindercast.data.XmltvCodec.looksLikeXml(file)
+                        if (isXml) {
+                            if (searchCatalog.cachedChannels().isNullOrEmpty()) {
+                                searchCatalog.warmChannels()
+                            }
+                            val known = searchCatalog.cachedChannels().orEmpty()
+                            val parsed = io.github.ravindren_sm.cindercast.data.XmltvCodec.importFromFile(file, known)
+                            parsed.map { (entries, summary) ->
+                                val (chCount, progCount) = guideLoader.importGuides(entries)
+                                withContext(Dispatchers.Main) {
+                                    searchCatalog.clearCache()
+                                }
+                                buildString {
+                                    append("Imported %,d programmes across %,d channels.".format(progCount, chCount))
+                                    if (summary.unmatchedChannels > 0) {
+                                        append(" (%,d unmatched channels skipped.)".format(summary.unmatchedChannels))
+                                    }
+                                }
+                            }
+                        } else {
+                            indexer.pause()
+                            val known = searchCatalog.cachedChannels().orEmpty()
+                            val importMode = if (replaceExisting) {
+                                io.github.ravindren_sm.cindercast.data.CatalogImportMode.REPLACE
+                            } else {
+                                io.github.ravindren_sm.cindercast.data.CatalogImportMode.MERGE
+                            }
+                            val imported = io.github.ravindren_sm.cindercast.data.CatalogSnapshotCodec.importFromFile(
+                                sourceFile = file,
+                                catalogDao = effectiveDb.catalogIndex(),
+                                tagDao = effectiveDb.titleTags(),
+                                mode = importMode,
+                                expectedPortalFp = portalFp,
+                                knownChannels = known,
+                                onVodCategories = { cats -> vodCatalog.seedCategories(cats) },
+                                onLiveGenres = { genres -> liveCatalog.seedGenres(genres) },
+                                onChannels = { chans -> searchCatalog.seedChannels(chans) },
+                                onGuides = { entries -> guideLoader.importGuides(entries) },
+                            )
+                            if (imported.isSuccess) {
+                                val summary = imported.getOrThrow()
+                                indexer.markImported(completed = summary.complete, portalUrl = portalUrl)
+                                searchCatalog.clearCache()
+                                withContext(Dispatchers.Main) {
+                                    indexTick++
+                                    savedLiveTick++
+                                    tagTick++
+                                    searchState.index = indexer.status
+                                }
+                                Result.success(
+                                    buildString {
+                                        append("Imported %,d titles".format(summary.titles))
+                                        if (summary.tags > 0) append(", %,d tags".format(summary.tags))
+                                        if (summary.channels > 0) append(", %,d channels".format(summary.channels))
+                                        if (summary.guideProgrammes > 0) {
+                                            append(", %,d guide items (%,d ch)".format(summary.guideProgrammes, summary.guideChannels))
+                                        }
+                                        append(".")
+                                        if (summary.portalFpMismatch) {
+                                            append(" Note: snapshot came from a different portal host.")
+                                        }
+                                    },
+                                )
+                            } else {
+                                Result.failure(imported.exceptionOrNull() ?: IllegalArgumentException("Could not import catalog snapshot."))
+                            }
+                        }
+                    }
+                },
+                onExportFile = { format ->
+                    withContext(Dispatchers.IO) {
+                        val exportDir = java.io.File(appContext.cacheDir, "catalog-export").apply { mkdirs() }
+                        val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())
+                        when (format) {
+                            io.github.ravindren_sm.cindercast.data.CatalogExportFormat.XMLTV -> {
+                                val guides = guideLoader.cachedGuides()
+                                if (guides.isEmpty()) {
+                                    return@withContext Result.failure(IllegalStateException("No TV guide data cached on this device yet."))
+                                }
+                                val name = "cindercast-guide-$stamp.xml.gz"
+                                val outFile = java.io.File(exportDir, name)
+                                runCatching {
+                                    io.github.ravindren_sm.cindercast.data.XmltvCodec.exportToFile(outFile, guides, gzip = true)
+                                    name to outFile
+                                }.onFailure { outFile.delete() }
+                            }
+                            io.github.ravindren_sm.cindercast.data.CatalogExportFormat.CATALOG -> {
+                                val name = "cindercast-catalog-$stamp${io.github.ravindren_sm.cindercast.data.CatalogSnapshotCodec.FILE_EXTENSION}"
+                                val outFile = java.io.File(exportDir, name)
+                                runCatching {
+                                    val vodCats = (vodCatalog.allCategories() as? CatalogResult.Ok)?.value
+                                        ?: (moviesState.categories + showsState.categories).distinctBy { it.id }
+                                    val liveGens = (liveCatalog.genres() as? CatalogResult.Ok)?.value
+                                        ?: liveState.allGenres
+                                    val chans = searchCatalog.cachedChannels().orEmpty()
+                                    val guides = guideLoader.cachedGuides()
+                                    io.github.ravindren_sm.cindercast.data.CatalogSnapshotCodec.exportToFile(
+                                        targetFile = outFile,
+                                        catalogDao = effectiveDb.catalogIndex(),
+                                        tagDao = effectiveDb.titleTags(),
+                                        vodCategories = vodCats,
+                                        liveGenres = liveGens,
+                                        channels = chans,
+                                        guides = guides,
+                                        portalFp = portalFp,
+                                        complete = indexer.status.complete,
+                                    )
+                                    name to outFile
+                                }.onFailure { outFile.delete() }
+                            }
+                        }
+                    }
+                },
+                onClose = { settingsModal = SettingsModal.None },
             )
         }
         if (settingsModal is SettingsModal.Rollback) {
@@ -2956,6 +3105,8 @@ private fun AppShellSettingsRoute(
     onUnhideCategory: (HiddenCategoryEntity) -> Unit,
     onExportBackup: () -> Unit,
     onRestoreBackup: () -> Unit,
+    onImportCatalog: () -> Unit = {},
+    onExportCatalog: () -> Unit = {},
     onInstallUpdate: (() -> Unit)?,
     updateDownloading: Boolean,
     updateDownloadProgress: String?,
@@ -3032,6 +3183,8 @@ private fun AppShellSettingsRoute(
             onUnhideCategory = onUnhideCategory,
             onExportBackup = onExportBackup,
             onRestoreBackup = onRestoreBackup,
+            onImportCatalog = onImportCatalog,
+            onExportCatalog = onExportCatalog,
             onInstallUpdate = onInstallUpdate,
             updateDownloading = updateDownloading,
             updateDownloadProgress = updateDownloadProgress,

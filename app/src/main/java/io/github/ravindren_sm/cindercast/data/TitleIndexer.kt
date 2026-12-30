@@ -70,6 +70,30 @@ class TitleIndexer(
     fun enable() { prefs.edit().putBoolean(KEY_ENABLED, true).apply() }
     fun pause() { prefs.edit().putBoolean(KEY_ENABLED, false).apply() }
 
+    /**
+     * Records that a catalog snapshot has been imported into the database so the UI updates immediately and
+     * [run] either skips the initial crawl (when [completed]) or resumes from imported progress rows.
+     */
+    suspend fun markImported(completed: Boolean, portalUrl: String = "") {
+        val now = nowMillis()
+        val edit = prefs.edit()
+            .putInt(KEY_VERSION, INDEX_VERSION)
+            .putBoolean(KEY_ENABLED, true)
+        if (portalUrl.isNotBlank()) {
+            val fp = portalFingerprint(portalUrl)
+            if (fp.isNotEmpty()) edit.putString(KEY_PORTAL_FP, fp)
+        }
+        if (completed) {
+            edit.putLong(KEY_COMPLETED_AT, now)
+                .putLong(KEY_INCREMENTAL_AT, now)
+                .remove(KEY_REFRESHED_CATS)
+        } else {
+            edit.remove(KEY_COMPLETED_AT)
+        }
+        edit.apply()
+        refreshStatus()
+    }
+
     /** Forgets everything (the next [enable] starts over). */
     suspend fun clear() {
         pause(); dao.clearTitles(); dao.clearProgress()

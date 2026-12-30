@@ -48,7 +48,7 @@ def git_grep(args, stdin_bytes=None):
 
 # Check forbidden tracked/staged filenames even when secrets.env is absent (e.g. CI).
 FORBIDDEN_FILE_RE = re.compile(
-    r"(^|/)(release\.properties|secrets\.env|dev-config[^/]*\.json)$|\.(jks|keystore|p12|pfx|pem|key|pk8|bks|cindercast)$",
+    r"(^|/)(release\.properties|secrets\.env|dev-config[^/]*\.json)$|\.(jks|keystore|p12|pfx|pem|key|pk8|bks|cindercast)$|\.cindercast-catalog\.gz$",
     re.IGNORECASE,
 )
 if mode == "--staged":

@@ -31,7 +31,10 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** What the local-network companion web form collects or serves. */
-enum class CompanionMode { PORTAL, TMDB, BACKUP_UPLOAD, BACKUP_DOWNLOAD }
+enum class CompanionMode { PORTAL, TMDB, BACKUP_UPLOAD, BACKUP_DOWNLOAD, CATALOG_IMPORT, CATALOG_EXPORT }
+
+/** Export format offered by [CompanionMode.CATALOG_EXPORT]. */
+enum class CatalogExportFormat { CATALOG, XMLTV }
 
 /** Current lifecycle state of [CompanionServer]. */
 sealed interface CompanionStatus {
@@ -65,6 +68,10 @@ class CompanionServer(
     private val onTmdbAccepted: suspend (String) -> Result<Unit> = { Result.success(Unit) },
     private val onBackupUploaded: suspend (String, ByteArray) -> Result<Unit> = { _, _ -> Result.success(Unit) },
     private val backupDownloadProvider: suspend () -> Pair<String, ByteArray>? = { null },
+    private val uploadTempDir: File? = null,
+    private val defaultCatalogReplaceExisting: () -> Boolean = { true },
+    private val onCatalogUploaded: suspend (fileName: String, file: File, replaceExisting: Boolean) -> Result<String> = { _, _, _ -> Result.success("Imported.") },
+    private val catalogExportProvider: suspend (CatalogExportFormat) -> Result<Pair<String, File>> = { Result.failure(IOException("Unavailable")) },
     private val discoverIp: () -> String? = ::discoverLanIpv4,
     private val nowMillis: () -> Long = System::currentTimeMillis,
 ) {
@@ -276,6 +283,10 @@ class CompanionServer(
             handleBackupUpload(socket, input, output, headers)
             return
         }
+        if (mode == CompanionMode.CATALOG_IMPORT) {
+            handleCatalogUpload(socket, input, output, headers)
+            return
+        }
         val lenStr = headers["content-length"]
         val contentLength = lenStr?.toIntOrNull()
         if (contentLength == null || contentLength < 0) {
@@ -395,7 +406,39 @@ class CompanionServer(
                 stopAccepting()
                 writeBinaryResponse(output, 200, "OK", "application/octet-stream", safeName, bytes)
             }
-            CompanionMode.BACKUP_UPLOAD -> Unit
+            CompanionMode.CATALOG_EXPORT -> {
+                val format = if (params["format"].equals("xmltv", ignoreCase = true)) {
+                    CatalogExportFormat.XMLTV
+                } else {
+                    CatalogExportFormat.CATALOG
+                }
+                if (!submissionAccepted.compareAndSet(false, true)) {
+                    respond(409, "Conflict", "Download already completed.")
+                    return
+                }
+                val exportRes = runBlocking { catalogExportProvider(format) }
+                val pair = exportRes.getOrNull()
+                if (pair == null) {
+                    submissionAccepted.set(false)
+                    val msg = exportRes.exceptionOrNull()?.message?.takeIf { it.isNotBlank() }
+                        ?: "No data available to export."
+                    val code = if (msg.contains("No TV guide", ignoreCase = true) || msg.contains("No catalog", ignoreCase = true)) 404 else 500
+                    respond(code, if (code == 404) "Not Found" else "Internal Server Error", msg)
+                    return
+                }
+                val (rawName, file) = pair
+                try {
+                    val safeName = sanitizeCatalogFilename(rawName, if (format == CatalogExportFormat.XMLTV) ".xml.gz" else CatalogSnapshotCodec.FILE_EXTENSION)
+                    synchronized(authLock) { authState = PairingAuthState.Accepted }
+                    stopAccepting()
+                    runCatching { socket.soTimeout = CATALOG_SOCKET_TIMEOUT_MS }
+                    val contentType = if (safeName.endsWith(".gz", ignoreCase = true)) "application/gzip" else "application/octet-stream"
+                    writeFileResponse(output, 200, "OK", contentType, safeName, file)
+                } finally {
+                    runCatching { file.delete() }
+                }
+            }
+            CompanionMode.BACKUP_UPLOAD, CompanionMode.CATALOG_IMPORT -> Unit
         }
     }
 
@@ -455,6 +498,88 @@ class CompanionServer(
         } else {
             submissionAccepted.set(false)
             writeResponse(output, 500, "Internal Server Error", "text/plain; charset=utf-8", "Could not save the backup file on this device.")
+        }
+    }
+
+    private fun handleCatalogUpload(socket: Socket, input: InputStream, output: OutputStream, headers: Map<String, String>) {
+        // Authenticate BEFORE streaming up to 64 MiB from the client.
+        val submittedCode = headers["x-pairing-code"]?.trim().orEmpty()
+        when (val authOutcome = checkPairingCode(submittedCode)) {
+            is AuthOutcome.Locked -> {
+                writeResponse(output, 429, "Too Many Requests", "text/plain; charset=utf-8", "Too many wrong pairing codes. Try again in 60 seconds.")
+                return
+            }
+            is AuthOutcome.Exhausted -> {
+                writeResponse(output, 403, "Forbidden", "text/plain; charset=utf-8", "Too many failed pairing attempts. Reopen transfer on TV.")
+                return
+            }
+            is AuthOutcome.Wrong -> {
+                writeResponse(output, 403, "Forbidden", "text/plain; charset=utf-8", "Wrong pairing code. ${authOutcome.remaining} attempts left.")
+                return
+            }
+            AuthOutcome.Ok -> Unit
+        }
+        val contentLength = headers["content-length"]?.toLongOrNull()
+        if (contentLength == null || contentLength < 0L) {
+            writeResponse(output, 411, "Length Required", "text/plain; charset=utf-8", "Content-Length required.")
+            return
+        }
+        if (contentLength > MAX_CATALOG_UPLOAD_BYTES) {
+            writeResponse(output, 413, "Payload Too Large", "text/plain; charset=utf-8", "Catalog file exceeds 64 MB limit.")
+            return
+        }
+        if (contentLength < 1L) {
+            writeResponse(output, 422, "Unprocessable Entity", "text/plain; charset=utf-8", "Uploaded file is empty.")
+            return
+        }
+        runCatching { socket.soTimeout = CATALOG_SOCKET_TIMEOUT_MS }
+        val tmpDir = uploadTempDir ?: File(System.getProperty("java.io.tmpdir") ?: ".")
+        tmpDir.mkdirs()
+        val tempFile = try {
+            File.createTempFile("cc-catalog-upload-", ".bin", tmpDir)
+        } catch (_: IOException) {
+            writeResponse(output, 500, "Internal Server Error", "text/plain; charset=utf-8", "Could not allocate temporary storage on TV.")
+            return
+        }
+        try {
+            if (!readExactToFile(input, contentLength, tempFile)) {
+                writeResponse(output, 400, "Bad Request", "text/plain; charset=utf-8", "Incomplete upload.")
+                return
+            }
+            if (!isValidCatalogOrXmlHeader(tempFile)) {
+                writeResponse(output, 422, "Unprocessable Entity", "text/plain; charset=utf-8", "Expected a .cindercast-catalog.gz snapshot, NDJSON file, or XMLTV guide.")
+                return
+            }
+            val decodedName = headers["x-catalog-name"]?.let { raw ->
+                runCatching { URLDecoder.decode(raw, "UTF-8") }.getOrDefault(raw)
+            }.orEmpty()
+            val safeName = sanitizeCatalogFilename(decodedName, CatalogSnapshotCodec.FILE_EXTENSION)
+            val modeHeader = headers["x-import-mode"]?.trim()?.lowercase()
+            val replaceExisting = when (modeHeader) {
+                "merge" -> false
+                "replace" -> true
+                else -> defaultCatalogReplaceExisting()
+            }
+            if (!submissionAccepted.compareAndSet(false, true)) {
+                writeResponse(output, 409, "Conflict", "text/plain; charset=utf-8", "Catalog transfer already completed.")
+                return
+            }
+            val imported = runBlocking { onCatalogUploaded(safeName, tempFile, replaceExisting) }
+            if (imported.isSuccess) {
+                synchronized(authLock) { authState = PairingAuthState.Accepted }
+                stopAccepting()
+                val msg = imported.getOrNull().orEmpty().ifBlank { "Catalog imported on TV." }
+                writeResponse(output, 200, "OK", "text/plain; charset=utf-8", msg)
+            } else {
+                submissionAccepted.set(false)
+                val err = imported.exceptionOrNull()
+                val code = if (err is IllegalArgumentException) 422 else 500
+                val reason = if (code == 422) "Unprocessable Entity" else "Internal Server Error"
+                val msg = err?.message?.takeIf { it.isNotBlank() } ?: "Could not import catalog file on this device."
+                writeResponse(output, code, reason, "text/plain; charset=utf-8", msg)
+            }
+        } finally {
+            runCatching { tempFile.delete() }
         }
     }
 
@@ -544,6 +669,26 @@ class CompanionServer(
         return out
     }
 
+    private fun readExactToFile(input: InputStream, length: Long, target: File): Boolean {
+        val buffer = ByteArray(STREAM_BUFFER_BYTES)
+        var remaining = length
+        return try {
+            target.outputStream().use { out ->
+                while (remaining > 0L) {
+                    val toRead = minOf(remaining, buffer.size.toLong()).toInt()
+                    val n = input.read(buffer, 0, toRead)
+                    if (n < 0) return false
+                    out.write(buffer, 0, n)
+                    remaining -= n
+                }
+                out.flush()
+            }
+            true
+        } catch (_: IOException) {
+            false
+        }
+    }
+
     private fun parseBody(raw: String, contentType: String): Map<String, String> {
         if (contentType.contains("application/json")) {
             return try {
@@ -608,6 +753,36 @@ class CompanionServer(
         output.flush()
     }
 
+    private fun writeFileResponse(
+        output: OutputStream,
+        status: Int,
+        reason: String,
+        contentType: String,
+        fileName: String,
+        file: File,
+    ) {
+        val headers = buildString {
+            append("HTTP/1.1 ").append(status).append(' ').append(reason).append("\r\n")
+            append("Content-Type: ").append(contentType).append("\r\n")
+            append("Content-Disposition: attachment; filename=\"").append(fileName).append("\"\r\n")
+            append("Content-Length: ").append(file.length()).append("\r\n")
+            append("Cache-Control: no-store\r\n")
+            append("X-Content-Type-Options: nosniff\r\n")
+            append("X-Frame-Options: DENY\r\n")
+            append("Connection: close\r\n\r\n")
+        }.toByteArray(Charsets.US_ASCII)
+        output.write(headers)
+        val buffer = ByteArray(STREAM_BUFFER_BYTES)
+        file.inputStream().use { input ->
+            while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                output.write(buffer, 0, n)
+            }
+        }
+        output.flush()
+    }
+
     private fun renderFormHtml(): String {
         if (mode == CompanionMode.BACKUP_UPLOAD) {
             return """
@@ -623,7 +798,7 @@ class CompanionServer(
                     h1 { font-size: 20px; margin: 0 0 8px; }
                     p { color: #94a3b8; font-size: 14px; line-height: 1.5; margin: 0 0 18px; }
                     label { display: block; font-size: 14px; margin: 14px 0 6px; color: #cbd5e1; }
-                    input { width: 100%; box-sizing: border-box; padding: 12px; border-radius: 8px; border: 1px solid #334155; background: #0f1116; color: #f8fafc; font-size: 16px; }
+                    input, select { width: 100%; box-sizing: border-box; padding: 12px; border-radius: 8px; border: 1px solid #334155; background: #0f1116; color: #f8fafc; font-size: 16px; }
                     button { width: 100%; margin-top: 20px; padding: 14px; border: 0; border-radius: 8px; background: #f97316; color: #0f1116; font-weight: 700; font-size: 16px; cursor: pointer; }
                     button:disabled { opacity: 0.6; cursor: default; }
                     .status { margin-top: 16px; font-size: 15px; line-height: 1.5; }
@@ -681,6 +856,85 @@ class CompanionServer(
                 </html>
             """.trimIndent()
         }
+        if (mode == CompanionMode.CATALOG_IMPORT) {
+            return """
+                <!doctype html>
+                <html lang="en">
+                <head>
+                  <meta charset="utf-8" />
+                  <meta name="viewport" content="width=device-width, initial-scale=1" />
+                  <title>Cindercast · Import Catalog or Guide</title>
+                  <style>
+                    body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; background: #0f1116; color: #f1f5f9; margin: 0; padding: 24px; }
+                    .card { max-width: 480px; margin: 0 auto; background: #1a1f29; border-radius: 14px; padding: 24px; }
+                    h1 { font-size: 20px; margin: 0 0 8px; }
+                    p { color: #94a3b8; font-size: 14px; line-height: 1.5; margin: 0 0 18px; }
+                    label { display: block; font-size: 14px; margin: 14px 0 6px; color: #cbd5e1; }
+                    input, select { width: 100%; box-sizing: border-box; padding: 12px; border-radius: 8px; border: 1px solid #334155; background: #0f1116; color: #f8fafc; font-size: 16px; }
+                    button { width: 100%; margin-top: 20px; padding: 14px; border: 0; border-radius: 8px; background: #f97316; color: #0f1116; font-weight: 700; font-size: 16px; cursor: pointer; }
+                    button:disabled { opacity: 0.6; cursor: default; }
+                    .status { margin-top: 16px; font-size: 15px; line-height: 1.5; }
+                    .ok { color: #22c55e; }
+                    .err { color: #ef4444; }
+                  </style>
+                </head>
+                <body>
+                  <div class="card">
+                    <h1>Cindercast · Import Catalog or Guide</h1>
+                    <p>Upload a <code>.cindercast-catalog.gz</code> snapshot or an XMLTV guide (<code>.xml</code> / <code>.xml.gz</code>) with the 6-digit pairing code shown on your TV.</p>
+                    <form id="catalogForm">
+                      <label for="pairingCode">6-Digit Pairing Code</label>
+                      <input id="pairingCode" name="pairingCode" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required placeholder="000000" autocomplete="off" />
+                      <label for="importMode">Import mode</label>
+                      <select id="importMode" name="importMode">
+                        <option value="replace">Replace local index (recommended)</option>
+                        <option value="merge">Merge into existing index</option>
+                      </select>
+                      <label for="catalogFile">Catalog snapshot or XMLTV file</label>
+                      <input id="catalogFile" name="catalogFile" type="file" accept=".gz,.ndjson,.xml,*/*" required />
+                      <button id="submitBtn" type="submit">Upload to TV</button>
+                    </form>
+                    <div id="status" class="status"></div>
+                  </div>
+                  <script>
+                    document.getElementById('catalogForm').addEventListener('submit', async function (e) {
+                      e.preventDefault();
+                      var code = document.getElementById('pairingCode').value.trim();
+                      var importMode = document.getElementById('importMode').value;
+                      var fileInput = document.getElementById('catalogFile');
+                      var status = document.getElementById('status');
+                      var btn = document.getElementById('submitBtn');
+                      var file = fileInput.files && fileInput.files[0];
+                      if (!file) { status.className = 'status err'; status.textContent = 'Select a catalog or XMLTV file first.'; return; }
+                      btn.disabled = true;
+                      status.className = 'status';
+                      status.textContent = 'Uploading and importing on TV…';
+                      try {
+                        var resp = await fetch('/submit', {
+                          method: 'POST',
+                          headers: {
+                            'Content-Type': 'application/octet-stream',
+                            'X-Pairing-Code': code,
+                            'X-Catalog-Name': encodeURIComponent(file.name),
+                            'X-Import-Mode': importMode
+                          },
+                          body: file
+                        });
+                        var text = await resp.text();
+                        status.className = resp.ok ? 'status ok' : 'status err';
+                        status.textContent = text;
+                        if (!resp.ok) btn.disabled = false;
+                      } catch (err) {
+                        status.className = 'status err';
+                        status.textContent = 'Could not reach the TV. Check your Wi-Fi connection.';
+                        btn.disabled = false;
+                      }
+                    });
+                  </script>
+                </body>
+                </html>
+            """.trimIndent()
+        }
         val fieldsHtml = when (mode) {
             CompanionMode.PORTAL -> """
                 <label for="portalUrl">Portal URL</label>
@@ -707,19 +961,33 @@ class CompanionServer(
             """.trimIndent()
             CompanionMode.BACKUP_DOWNLOAD -> ""
             CompanionMode.BACKUP_UPLOAD -> ""
+            CompanionMode.CATALOG_IMPORT -> ""
+            CompanionMode.CATALOG_EXPORT -> """
+                <label for="format">Export format</label>
+                <select id="format" name="format">
+                  <option value="catalog">Full catalog snapshot (.cindercast-catalog.gz)</option>
+                  <option value="xmltv">TV Guide only (.xml.gz)</option>
+                </select>
+            """.trimIndent()
         }
         val heading = when (mode) {
             CompanionMode.PORTAL -> "Cindercast · Portal Setup"
             CompanionMode.TMDB -> "Cindercast · TMDB API Key"
             CompanionMode.BACKUP_DOWNLOAD -> "Cindercast · Download Backup"
             CompanionMode.BACKUP_UPLOAD -> "Cindercast · Send Backup to TV"
+            CompanionMode.CATALOG_IMPORT -> "Cindercast · Import Catalog or Guide"
+            CompanionMode.CATALOG_EXPORT -> "Cindercast · Export Catalog or Guide"
         }
-        val subtitle = if (mode == CompanionMode.BACKUP_DOWNLOAD) {
-            "Enter the 6-digit pairing code shown on your TV to download your encrypted .cindercast backup file to this device."
-        } else {
-            "Enter the 6-digit pairing code shown on your TV. Use this page only on a trusted home Wi-Fi network; submitted values are encrypted on your TV."
+        val subtitle = when (mode) {
+            CompanionMode.BACKUP_DOWNLOAD -> "Enter the 6-digit pairing code shown on your TV to download your encrypted .cindercast backup file to this device."
+            CompanionMode.CATALOG_EXPORT -> "Enter the 6-digit pairing code shown on your TV and pick the snapshot format to download. No portal URL, MAC address, or API key is included."
+            else -> "Enter the 6-digit pairing code shown on your TV. Use this page only on a trusted home Wi-Fi network; submitted values are encrypted on your TV."
         }
-        val buttonLabel = if (mode == CompanionMode.BACKUP_DOWNLOAD) "Download encrypted backup" else "Save to TV"
+        val buttonLabel = when (mode) {
+            CompanionMode.BACKUP_DOWNLOAD -> "Download encrypted backup"
+            CompanionMode.CATALOG_EXPORT -> "Download"
+            else -> "Save to TV"
+        }
         return """
             <!doctype html>
             <html lang="en">
@@ -733,7 +1001,7 @@ class CompanionServer(
                 h1 { font-size: 20px; margin: 0 0 8px; }
                 p { color: #94a3b8; font-size: 14px; line-height: 1.5; margin: 0 0 18px; }
                 label { display: block; font-size: 14px; margin: 14px 0 6px; color: #cbd5e1; }
-                input { width: 100%; box-sizing: border-box; padding: 12px; border-radius: 8px; border: 1px solid #334155; background: #0f1116; color: #f8fafc; font-size: 16px; }
+                input, select { width: 100%; box-sizing: border-box; padding: 12px; border-radius: 8px; border: 1px solid #334155; background: #0f1116; color: #f8fafc; font-size: 16px; }
                 button { width: 100%; margin-top: 20px; padding: 14px; border: 0; border-radius: 8px; background: #f97316; color: #0f1116; font-weight: 700; font-size: 16px; cursor: pointer; }
                 details { margin-top: 16px; padding: 10px 12px; border-radius: 8px; border: 1px solid #334155; background: #0f1116; }
                 summary { cursor: pointer; color: #cbd5e1; font-size: 14px; font-weight: 600; }
@@ -787,9 +1055,12 @@ class CompanionServer(
         const val MAX_HEADER_BYTES = 8 * 1024
         const val MAX_BODY_BYTES = 16 * 1024
         const val MAX_BACKUP_UPLOAD_BYTES = 16 * 1024 * 1024
+        const val MAX_CATALOG_UPLOAD_BYTES = 64 * 1024 * 1024
         const val MIN_BACKUP_BYTES = 25
         const val SOCKET_TIMEOUT_MS = 5_000
         const val BACKUP_SOCKET_TIMEOUT_MS = 30_000
+        const val CATALOG_SOCKET_TIMEOUT_MS = 120_000
+        private const val STREAM_BUFFER_BYTES = 32 * 1024
         const val MAX_FAILED_ATTEMPTS = 5
         const val MAX_TOTAL_FAILURES = 15
         const val LOCKOUT_MILLIS = 60_000L
@@ -810,6 +1081,42 @@ class CompanionServer(
             val cleaned = base.replace(Regex("[^A-Za-z0-9._-]"), "_").trimStart('.')
                 .ifEmpty { "cindercast-backup.cindercast" }
             return if (cleaned.endsWith(".cindercast", ignoreCase = true)) cleaned else "$cleaned.cindercast"
+        }
+
+        internal fun sanitizeCatalogFilename(raw: String, fallbackExt: String): String {
+            val base = File(raw.trim().replace('\\', '/')).name
+            val cleaned = base.replace(Regex("[^A-Za-z0-9._-]"), "_").trimStart('.')
+                .ifEmpty { "cindercast-catalog$fallbackExt" }
+            val lower = cleaned.lowercase()
+            return if (
+                lower.endsWith(CatalogSnapshotCodec.FILE_EXTENSION) ||
+                lower.endsWith(".xml.gz") ||
+                lower.endsWith(".xml") ||
+                lower.endsWith(".ndjson") ||
+                lower.endsWith(".gz")
+            ) cleaned else "$cleaned$fallbackExt"
+        }
+
+        internal fun isValidCatalogOrXmlHeader(file: File): Boolean {
+            if (!file.isFile || file.length() == 0L) return false
+            return try {
+                file.inputStream().use { input ->
+                    val buf = ByteArray(256)
+                    val n = input.read(buf)
+                    if (n <= 0) return false
+                    if (n >= 2 && (buf[0].toInt() and 0xFF) == 0x1F && (buf[1].toInt() and 0xFF) == 0x8B) {
+                        return true
+                    }
+                    var idx = 0
+                    if (n >= 3 && buf[0] == 0xEF.toByte() && buf[1] == 0xBB.toByte() && buf[2] == 0xBF.toByte()) {
+                        idx = 3
+                    }
+                    while (idx < n && buf[idx].toInt().toChar().isWhitespace()) idx++
+                    idx < n && (buf[idx] == '{'.code.toByte() || buf[idx] == '<'.code.toByte())
+                }
+            } catch (_: IOException) {
+                false
+            }
         }
 
         private val random = SecureRandom()

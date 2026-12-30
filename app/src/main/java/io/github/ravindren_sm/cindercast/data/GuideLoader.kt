@@ -41,7 +41,7 @@ class GuideLoader(
     private val guideStore: GuideCacheStore? = null,
     private val portalFp: String = "",
 ) {
-    private class Entry(val channel: LiveChannel, val programmes: List<EpgProgramme>?, val at: Long)
+    private class Entry(val channel: LiveChannel, val programmes: List<EpgProgramme>?, val at: Long, val expiresAt: Long)
     private val cache = ConcurrentHashMap<String, Entry>()
     private val archiveCache = ConcurrentHashMap<String, Entry>()
     private val lastPersistMs = java.util.concurrent.atomic.AtomicLong(0L)
@@ -51,10 +51,60 @@ class GuideLoader(
         val store = guideStore ?: return
         if (portalFp.isEmpty()) return
         val now = nowMillis()
-        val loaded = store.load(portalFp, now)
+        val (loaded, remainingTtl) = store.loadWithRemainingTtl(portalFp, now)
+        if (loaded.isEmpty()) return
+        val diskTtl = maxOf(ttlMillis, remainingTtl).coerceAtMost(IMPORTED_GUIDE_TTL_MS)
         for ((id, pair) in loaded) {
-            cache.putIfAbsent(id, Entry(pair.first, pair.second, now))
+            cache.putIfAbsent(id, Entry(pair.first, pair.second, now, now + diskTtl))
         }
+    }
+
+    /**
+     * Merges imported EPG guides (from a catalog snapshot or XMLTV file) with a longer TTL so they stay
+     * available across restarts without hammering the portal. Returns `(channelsImported, programmesImported)`.
+     */
+    fun importGuides(
+        entries: List<Pair<LiveChannel, List<EpgProgramme>>>,
+        ttlMs: Long = IMPORTED_GUIDE_TTL_MS,
+    ): Pair<Int, Int> {
+        if (entries.isEmpty()) return 0 to 0
+        val now = nowMillis()
+        val nowSec = now / 1000L
+        val effectiveTtl = ttlMs.coerceIn(ttlMillis, GuideCacheStore.MAX_OVERRIDE_TTL_MS)
+        var channelsImported = 0
+        var programmesImported = 0
+        for ((ch, progs) in entries) {
+            val recent = progs.filter { it.stopSec > nowSec - 6L * 3600L && it.stopSec > it.startSec }
+            if (recent.isEmpty()) continue
+            val existing = cache[ch.id]?.takeIf { now < it.expiresAt }?.programmes.orEmpty()
+            val merged = mergeProgrammes(existing, recent)
+            cache[ch.id] = Entry(ch, merged, now, now + effectiveTtl)
+            channelsImported++
+            programmesImported += recent.size
+        }
+        evictIfNeeded(cache, maxGuideEntries)
+        if (channelsImported > 0) {
+            val store = guideStore
+            if (store != null && portalFp.isNotEmpty()) {
+                val snapshot = cache.values
+                    .filter { !it.programmes.isNullOrEmpty() }
+                    .sortedByDescending { it.at }
+                    .map { it.channel to it.programmes!! }
+                if (snapshot.isNotEmpty()) {
+                    lastPersistMs.set(now)
+                    runCatching {
+                        store.save(
+                            portalFp = portalFp,
+                            entries = snapshot,
+                            nowMs = now,
+                            ttlOverrideMs = effectiveTtl,
+                            maxChannelsOverride = maxGuideEntries,
+                        )
+                    }
+                }
+            }
+        }
+        return channelsImported to programmesImported
     }
 
     private fun persistSnapshotThrottled() {
@@ -85,13 +135,14 @@ class GuideLoader(
     fun cachedGuides(): List<CachedGuide> = cache.values.mapNotNull { e -> e.programmes?.takeIf { it.isNotEmpty() }?.let { CachedGuide(e.channel, it) } }
 
     /** The fresh cached programmes of a channel without asking the portal: null when not cached (or stale); empty when it has no guide. Safe on the main thread. */
-    fun peek(channelId: String): List<EpgProgramme>? = cache[channelId]?.takeIf { nowMillis() - it.at < ttlMillis }?.programmes
+    fun peek(channelId: String): List<EpgProgramme>? = cache[channelId]?.takeIf { nowMillis() < it.expiresAt }?.programmes
 
     /** Fresh cached programmes for [channelId], merged with any fresh archive-date caches for [dates]. */
     fun peekWithArchive(channelId: String, dates: List<String> = emptyList()): List<EpgProgramme>? {
         val short = peek(channelId)
+        val now = nowMillis()
         val archiveLists = dates.mapNotNull { d ->
-            archiveCache[archiveKey(channelId, d)]?.takeIf { nowMillis() - it.at < ttlMillis }?.programmes
+            archiveCache[archiveKey(channelId, d)]?.takeIf { now < it.expiresAt }?.programmes
         }
         if (short == null && archiveLists.isEmpty()) return null
         return mergeProgrammes(*(listOfNotNull(short) + archiveLists).toTypedArray())
@@ -108,12 +159,14 @@ class GuideLoader(
 
     /** Cached programmes if fresh, else asked for. Null when the portal could not be asked (not connected or an error): worth trying later. */
     fun load(channel: LiveChannel, priority: PortalPriority = PortalPriority.INTERACTIVE): List<EpgProgramme>? {
-        cache[channel.id]?.let { if (nowMillis() - it.at < ttlMillis) return it.programmes }
+        val now = nowMillis()
+        cache[channel.id]?.let { if (now < it.expiresAt) return it.programmes }
         var parsed: List<EpgProgramme>? = null
         val result = session.withSession(priority) { m -> m.call { c -> val (r, p) = c.epgProgrammes(channel.id, PROGRAMMES); parsed = p; r } } ?: return null
         if (!result.ok) return null
         val list = parsed.orEmpty()
-        cache[channel.id] = Entry(channel, list, nowMillis())
+        val storedAt = nowMillis()
+        cache[channel.id] = Entry(channel, list, storedAt, storedAt + ttlMillis)
         evictIfNeeded(cache, maxGuideEntries)
         if (list.isNotEmpty()) persistSnapshotThrottled()
         return list
@@ -125,7 +178,7 @@ class GuideLoader(
      */
     fun loadArchiveDate(channel: LiveChannel, date: String, maxPages: Int = MAX_ARCHIVE_PAGES): List<EpgProgramme>? {
         val key = archiveKey(channel.id, date)
-        archiveCache[key]?.let { if (nowMillis() - it.at < ttlMillis) return it.programmes }
+        archiveCache[key]?.let { if (nowMillis() < it.expiresAt) return it.programmes }
 
         val collected = ArrayList<EpgProgramme>()
         val seenKeys = HashSet<String>()
@@ -148,7 +201,8 @@ class GuideLoader(
             if (added == 0) break
         }
         val sorted = mergeProgrammes(collected)
-        archiveCache[key] = Entry(channel, sorted, nowMillis())
+        val storedAt = nowMillis()
+        archiveCache[key] = Entry(channel, sorted, storedAt, storedAt + ttlMillis)
         evictIfNeeded(archiveCache, maxArchiveEntries)
         return sorted
     }
@@ -165,8 +219,9 @@ class GuideLoader(
     ): List<EpgProgramme>? {
         if (!channel.tvArchive || channel.tvArchiveDurationHours <= 0) return loadQueued(channel)
         val dates = archiveDatesForWindow(fromSec, toSec, zone)
+        val now = nowMillis()
         val allCached = peek(channel.id) != null && dates.all { d ->
-            archiveCache[archiveKey(channel.id, d)]?.takeIf { nowMillis() - it.at < ttlMillis } != null
+            archiveCache[archiveKey(channel.id, d)]?.takeIf { now < it.expiresAt } != null
         }
         if (allCached) return peekWithArchive(channel.id, dates)
 
@@ -183,14 +238,14 @@ class GuideLoader(
     /** Drops expired entries from both the short guide and archive date caches. */
     fun trimStale() {
         val now = nowMillis()
-        cache.entries.removeIf { now - it.value.at >= ttlMillis }
-        archiveCache.entries.removeIf { now - it.value.at >= ttlMillis }
+        cache.entries.removeIf { now >= it.value.expiresAt }
+        archiveCache.entries.removeIf { now >= it.value.expiresAt }
     }
 
     private fun evictIfNeeded(map: ConcurrentHashMap<String, Entry>, maxEntries: Int) {
         if (map.size <= maxEntries) return
         val now = nowMillis()
-        map.entries.removeIf { now - it.value.at >= ttlMillis }
+        map.entries.removeIf { now >= it.value.expiresAt }
         if (map.size <= maxEntries) return
         val overflow = map.size - maxEntries
         map.entries.sortedBy { it.value.at }.take(overflow).forEach { (k, _) -> map.remove(k) }
@@ -199,6 +254,7 @@ class GuideLoader(
     companion object {
         const val MAX_GUIDE_ENTRIES = 400
         const val MAX_ARCHIVE_ENTRIES = 80
+        const val IMPORTED_GUIDE_TTL_MS = 24L * 3600 * 1000
         private const val MAX_ARCHIVE_PAGES = 6
         private const val PERSIST_THROTTLE_MS = 30_000L
 

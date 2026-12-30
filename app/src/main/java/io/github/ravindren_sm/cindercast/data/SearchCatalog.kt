@@ -286,6 +286,18 @@ class SearchCatalog(
     /** Clears the short-TTL in-memory search result cache. */
     fun clearCache() = synchronized(resultCache) { resultCache.clear() }
 
+    /** Seeds the in-memory and on-disk channel cache from an imported catalog snapshot. */
+    fun seedChannels(channels: List<LiveChannel>) {
+        if (channels.isEmpty()) return
+        channelCache = channels
+        normalizedChannelCache = channels.map { SearchRanking.NormalizedChannel(it, SearchRanking.normalize(it.name), it.number.trim().toIntOrNull()) }
+        channelsFailedAt = 0L
+        if (channelStore != null && portalFp.isNotEmpty()) {
+            runCatching { channelStore?.save(portalFp, channels, nowMillis()) }
+        }
+        clearCache()
+    }
+
     /**
      * Searches titles and channels (channels only when no filter is on, since channels have no category, genre or rating).
      *

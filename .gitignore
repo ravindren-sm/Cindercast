@@ -28,6 +28,8 @@ logcat*.txt
 *.bks
 release.properties
 *.cindercast
+*.cindercast-catalog.gz
+*.xmltv.gz
 debug-log.txt
 player-log.txt
 health-log.txt

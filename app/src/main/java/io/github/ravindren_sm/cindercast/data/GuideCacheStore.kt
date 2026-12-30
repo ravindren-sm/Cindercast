@@ -31,18 +31,22 @@ class GuideCacheStore(
         portalFp: String,
         entries: List<Pair<LiveChannel, List<EpgProgramme>>>,
         nowMs: Long = System.currentTimeMillis(),
+        ttlOverrideMs: Long? = null,
+        maxChannelsOverride: Int? = null,
     ) {
         if (portalFp.isEmpty() || entries.isEmpty()) return
         val nowSec = nowMs / 1000L
+        val cap = (maxChannelsOverride ?: maxChannels).coerceAtLeast(1)
         val trimmed = entries.mapNotNull { (ch, progs) ->
-            val live = progs.filter { it.stopSec > nowSec }
+            val live = progs.filter { it.stopSec > nowSec - 6L * 3600L }
             if (live.isEmpty()) null else ch to live
-        }.take(maxChannels)
+        }.take(cap)
         if (trimmed.isEmpty()) return
         synchronized(lock) {
             val json = buildJsonObject {
                 put("portalFp", portalFp)
                 put("savedAtMs", nowMs)
+                ttlOverrideMs?.let { put("ttlMs", it.coerceIn(1L, MAX_OVERRIDE_TTL_MS)) }
                 put("entries", buildJsonArray {
                     for ((ch, progs) in trimmed) {
                         add(buildJsonObject {
@@ -86,17 +90,25 @@ class GuideCacheStore(
     fun load(
         portalFp: String,
         nowMs: Long = System.currentTimeMillis(),
-    ): Map<String, Pair<LiveChannel, List<EpgProgramme>>> {
-        if (portalFp.isEmpty() || !file.isFile) return emptyMap()
+    ): Map<String, Pair<LiveChannel, List<EpgProgramme>>> = loadWithRemainingTtl(portalFp, nowMs).first
+
+    fun loadWithRemainingTtl(
+        portalFp: String,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Pair<Map<String, Pair<LiveChannel, List<EpgProgramme>>>, Long> {
+        if (portalFp.isEmpty() || !file.isFile) return emptyMap<String, Pair<LiveChannel, List<EpgProgramme>>>() to 0L
         val nowSec = nowMs / 1000L
         return synchronized(lock) {
             try {
-                val plain = box.open(file.readBytes(), AAD) ?: return@synchronized emptyMap()
-                val root = Json.parseToJsonElement(String(plain, Charsets.UTF_8)) as? JsonObject ?: return@synchronized emptyMap()
-                if ((root["portalFp"] as? JsonPrimitive)?.contentOrNull != portalFp) return@synchronized emptyMap()
-                val savedAt = (root["savedAtMs"] as? JsonPrimitive)?.longOrNull ?: return@synchronized emptyMap()
-                if (nowMs - savedAt >= ttlMs || savedAt > nowMs + 60_000L) return@synchronized emptyMap()
-                val arr = root["entries"] as? JsonArray ?: return@synchronized emptyMap()
+                val plain = box.open(file.readBytes(), AAD) ?: return@synchronized emptyMap<String, Pair<LiveChannel, List<EpgProgramme>>>() to 0L
+                val root = Json.parseToJsonElement(String(plain, Charsets.UTF_8)) as? JsonObject ?: return@synchronized emptyMap<String, Pair<LiveChannel, List<EpgProgramme>>>() to 0L
+                if ((root["portalFp"] as? JsonPrimitive)?.contentOrNull != portalFp) return@synchronized emptyMap<String, Pair<LiveChannel, List<EpgProgramme>>>() to 0L
+                val savedAt = (root["savedAtMs"] as? JsonPrimitive)?.longOrNull ?: return@synchronized emptyMap<String, Pair<LiveChannel, List<EpgProgramme>>>() to 0L
+                val effectiveTtl = ((root["ttlMs"] as? JsonPrimitive)?.longOrNull ?: ttlMs).coerceIn(1L, MAX_OVERRIDE_TTL_MS)
+                val ageMs = nowMs - savedAt
+                if (ageMs >= effectiveTtl || savedAt > nowMs + 60_000L) return@synchronized emptyMap<String, Pair<LiveChannel, List<EpgProgramme>>>() to 0L
+                val remainingTtl = (effectiveTtl - ageMs.coerceAtLeast(0L)).coerceAtLeast(1L)
+                val arr = root["entries"] as? JsonArray ?: return@synchronized emptyMap<String, Pair<LiveChannel, List<EpgProgramme>>>() to 0L
                 val out = LinkedHashMap<String, Pair<LiveChannel, List<EpgProgramme>>>()
                 for (el in arr) {
                     val o = el as? JsonObject ?: continue
@@ -130,15 +142,16 @@ class GuideCacheStore(
                     }.orEmpty()
                     if (progs.isNotEmpty()) out[id] = ch to progs
                 }
-                out
+                out to remainingTtl
             } catch (_: Exception) {
-                emptyMap()
+                emptyMap<String, Pair<LiveChannel, List<EpgProgramme>>>() to 0L
             }
         }
     }
 
     companion object {
         const val DEFAULT_TTL_MS = 2L * 3600 * 1000
+        const val MAX_OVERRIDE_TTL_MS = 48L * 3600 * 1000
         private val AAD = "cindercast.guide.v1".toByteArray(Charsets.UTF_8)
     }
 }

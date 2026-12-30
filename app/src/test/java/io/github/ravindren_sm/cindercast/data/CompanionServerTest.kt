@@ -417,6 +417,144 @@ class CompanionServerTest {
     }
 
     @Test
+    fun `CATALOG_IMPORT streams gzip and XMLTV, checks pairing first, and honors X-Import-Mode`() {
+        var capturedName = ""
+        var capturedReplace: Boolean? = null
+        var capturedBytes = ByteArray(0)
+        val gzPayload = java.io.ByteArrayOutputStream().apply {
+            java.util.zip.GZIPOutputStream(this).use { it.write("{\"t\":\"meta\",\"v\":1}\n".toByteArray(Charsets.UTF_8)) }
+        }.toByteArray()
+
+        val s = CompanionServer(
+            mode = CompanionMode.CATALOG_IMPORT,
+            port = 0,
+            initialPairingCode = "135790",
+            uploadTempDir = tmp.root,
+            onCatalogUploaded = { name, file, replace ->
+                capturedName = name
+                capturedReplace = replace
+                capturedBytes = file.readBytes()
+                Result.success("Imported 12 titles.")
+            },
+        ).also { server = it }
+        s.start()
+        val baseUrl = "http://127.0.0.1:${s.actualPort}"
+
+        val html = client.newCall(Request.Builder().url("$baseUrl/").get().build()).execute().use { it.body!!.string() }
+        assertTrue(html.contains("Import Catalog or Guide"))
+        assertTrue(html.contains("importMode"))
+
+        // Wrong pairing code rejected before reading upload.
+        val wrong = client.newCall(
+            Request.Builder().url("$baseUrl/submit")
+                .header("X-Pairing-Code", "000000")
+                .post(gzPayload.toRequestBody("application/octet-stream".toMediaType()))
+                .build(),
+        ).execute()
+        assertEquals(403, wrong.code)
+
+        // Invalid magic rejected with 422.
+        val badMagic = client.newCall(
+            Request.Builder().url("$baseUrl/submit")
+                .header("X-Pairing-Code", "135790")
+                .post("not-valid-data".toByteArray(Charsets.UTF_8).toRequestBody("application/octet-stream".toMediaType()))
+                .build(),
+        ).execute()
+        assertEquals(422, badMagic.code)
+
+        // Valid gzip upload with X-Import-Mode: merge.
+        val ok = client.newCall(
+            Request.Builder().url("$baseUrl/submit")
+                .header("X-Pairing-Code", "135790")
+                .header("X-Catalog-Name", "../../portal-snap.cindercast-catalog.gz")
+                .header("X-Import-Mode", "merge")
+                .post(gzPayload.toRequestBody("application/octet-stream".toMediaType()))
+                .build(),
+        ).execute()
+        assertEquals(200, ok.code)
+        assertEquals("Imported 12 titles.", ok.body!!.string())
+        assertEquals("portal-snap.cindercast-catalog.gz", capturedName)
+        assertEquals(false, capturedReplace)
+        assertTrue(gzPayload.contentEquals(capturedBytes))
+        s.stop()
+
+        // Valid XMLTV upload uses defaultCatalogReplaceExisting when header omitted.
+        val xmlPayload = "<?xml version=\"1.0\"?><tv></tv>".toByteArray(Charsets.UTF_8)
+        var xmlAccepted = false
+        val s2 = CompanionServer(
+            mode = CompanionMode.CATALOG_IMPORT,
+            port = 0,
+            initialPairingCode = "246801",
+            uploadTempDir = tmp.root,
+            defaultCatalogReplaceExisting = { false },
+            onCatalogUploaded = { _, file, replace ->
+                xmlAccepted = file.readBytes().contentEquals(xmlPayload) && !replace
+                Result.success("Imported guide.")
+            },
+        ).also { server = it }
+        s2.start()
+        val okXml = client.newCall(
+            Request.Builder().url("http://127.0.0.1:${s2.actualPort}/submit")
+                .header("X-Pairing-Code", "246801")
+                .header("X-Catalog-Name", "guide.xml")
+                .post(xmlPayload.toRequestBody("application/octet-stream".toMediaType()))
+                .build(),
+        ).execute()
+        assertEquals(200, okXml.code)
+        assertTrue(xmlAccepted)
+    }
+
+    @Test
+    fun `CATALOG_EXPORT serves requested format and deletes temp file afterwards`() {
+        val catFile = File(tmp.root, "cat.cindercast-catalog.gz").apply { writeBytes(byteArrayOf(0x1F, 0x8B.toByte(), 0x08, 0x00, 0x01)) }
+        val xmlFile = File(tmp.root, "guide.xml.gz").apply { writeBytes(byteArrayOf(0x1F, 0x8B.toByte(), 0x08, 0x00, 0x02)) }
+        val requestedFormats = mutableListOf<CatalogExportFormat>()
+
+        val s = CompanionServer(
+            mode = CompanionMode.CATALOG_EXPORT,
+            port = 0,
+            initialPairingCode = "975310",
+            catalogExportProvider = { fmt ->
+                requestedFormats += fmt
+                if (fmt == CatalogExportFormat.XMLTV) Result.success("epg.xml.gz" to xmlFile)
+                else Result.success("snap.cindercast-catalog.gz" to catFile)
+            },
+        ).also { server = it }
+        s.start()
+
+        client.newCall(
+            Request.Builder().url("http://127.0.0.1:${s.actualPort}/submit")
+                .post(FormBody.Builder().add("pairingCode", "975310").add("format", "xmltv").build())
+                .build(),
+        ).execute().use { resp ->
+            assertEquals(200, resp.code)
+            assertEquals("attachment; filename=\"epg.xml.gz\"", resp.header("Content-Disposition"))
+            assertEquals(5, resp.body!!.bytes().size)
+        }
+        assertEquals(listOf(CatalogExportFormat.XMLTV), requestedFormats)
+        assertFalse("Expected temp export file to be deleted", xmlFile.exists())
+        s.stop()
+
+        val s2 = CompanionServer(
+            mode = CompanionMode.CATALOG_EXPORT,
+            port = 0,
+            initialPairingCode = "864209",
+            catalogExportProvider = { Result.success("snap.cindercast-catalog.gz" to catFile) },
+        ).also { server = it }
+        s2.start()
+        client.newCall(
+            Request.Builder().url("http://127.0.0.1:${s2.actualPort}/submit")
+                .post(FormBody.Builder().add("pairingCode", "864209").add("format", "catalog").build())
+                .build(),
+        ).execute().use { resp ->
+            assertEquals(200, resp.code)
+            assertEquals("attachment; filename=\"snap.cindercast-catalog.gz\"", resp.header("Content-Disposition"))
+            assertEquals(5, resp.body!!.bytes().size)
+        }
+        assertFalse("Expected temp catalog export file to be deleted", catFile.exists())
+    }
+
+    @Test
     fun `discoverLanIpv4 never returns loopback`() {
         val ip = CompanionServer.discoverLanIpv4()
         if (ip != null) {

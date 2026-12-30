@@ -260,8 +260,16 @@ interface CatalogIndexDao {
     suspend fun savedSearchCount(kind: String?, g1: String?, g2: String?, g3: String?, g4: String?, g1b: String?, g2b: String?, g3b: String?, g4b: String?, allGenres: Int, l1: String?, l2: String?, l3: String?, l4: String?, minRating: Double?, yearFrom: Int?): Int
 
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putProgress(p: IndexProgressEntity)
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putProgressAll(items: List<IndexProgressEntity>)
     @Query("SELECT * FROM index_progress") suspend fun progress(): List<IndexProgressEntity>
     @Query("DELETE FROM index_progress") suspend fun clearProgress()
+
+    @Query("""SELECT rowid AS rowNumber, kind, id, name, nameKey, year, posterUri, cmd, age, categoryId, imdbRating, kinopoiskRating, genres, ord
+        FROM catalog_titles WHERE rowid > :after ORDER BY rowid ASC LIMIT :limit""")
+    suspend fun titlesAfter(after: Long, limit: Int): List<CatalogTitleRow>
+
+    @Query("INSERT INTO catalog_titles_fts(catalog_titles_fts) VALUES('rebuild')")
+    suspend fun rebuildFts()
 }
 
 @Dao
@@ -280,6 +288,10 @@ interface ViewingStatDao {
 @Dao
 interface TitleTagDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun put(tag: TitleTagEntity)
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putAll(tags: List<TitleTagEntity>)
+    @Query("""SELECT rowid AS rowNumber, kind, id, tmdbId, certLabel, certAge, genres, language, rating, keywords, flagged, taggedAt, imdbId, imdbScore, rtScore, omdbAt
+        FROM title_tags WHERE rowid > :after ORDER BY rowid ASC LIMIT :limit""")
+    suspend fun tagsAfter(after: Long, limit: Int): List<TitleTagRow>
     /** The next titles with no tag row: those the portal gave no age label first (they gain most), newest first. */
     @Query("""SELECT c.* FROM catalog_titles c LEFT JOIN title_tags t ON t.kind = c.kind AND t.id = c.id
         WHERE t.id IS NULL ORDER BY (c.age IS NULL) DESC, c.ord ASC LIMIT :limit""")
@@ -353,3 +365,75 @@ class TitleVotes(val id: String, val kind: String, val votes: Int)
 
 /** A title's name and its row in the index. */
 class IndexedName(val rowNumber: Long, val nameKey: String)
+
+/** Flat Room projection for streaming [CatalogTitleEntity] rows by rowid without OFFSET scans. */
+class CatalogTitleRow(
+    val rowNumber: Long,
+    val kind: String,
+    val id: String,
+    val name: String,
+    val nameKey: String,
+    val year: String?,
+    val posterUri: String?,
+    val cmd: String?,
+    val age: String?,
+    val categoryId: String,
+    val imdbRating: Double?,
+    val kinopoiskRating: Double?,
+    val genres: String?,
+    val ord: Int,
+) {
+    fun toEntity() = CatalogTitleEntity(
+        kind = kind,
+        id = id,
+        name = name,
+        nameKey = nameKey,
+        year = year,
+        posterUri = posterUri,
+        cmd = cmd,
+        age = age,
+        categoryId = categoryId,
+        imdbRating = imdbRating,
+        kinopoiskRating = kinopoiskRating,
+        genres = genres,
+        ord = ord,
+    )
+}
+
+/** Flat Room projection for streaming [TitleTagEntity] rows by rowid without OFFSET scans. */
+class TitleTagRow(
+    val rowNumber: Long,
+    val kind: String,
+    val id: String,
+    val tmdbId: Long,
+    val certLabel: String?,
+    val certAge: Int?,
+    val genres: String?,
+    val language: String?,
+    val rating: Double?,
+    val keywords: String?,
+    val flagged: Boolean,
+    val taggedAt: Long,
+    val imdbId: String?,
+    val imdbScore: Double?,
+    @androidx.room.ColumnInfo(name = "rtScore") val imdbVotes: Int?,
+    val omdbAt: Long?,
+) {
+    fun toEntity() = TitleTagEntity(
+        kind = kind,
+        id = id,
+        tmdbId = tmdbId,
+        certLabel = certLabel,
+        certAge = certAge,
+        genres = genres,
+        language = language,
+        rating = rating,
+        keywords = keywords,
+        flagged = flagged,
+        taggedAt = taggedAt,
+        imdbId = imdbId,
+        imdbScore = imdbScore,
+        imdbVotes = imdbVotes,
+        omdbAt = omdbAt,
+    )
+}

@@ -38,6 +38,15 @@ class VodCatalog(
 ) {
     @Volatile private var cachedCategories: List<VodCategory>? = null
 
+    /** Seeds VOD categories from an imported catalog snapshot and persists them to the encrypted cache. */
+    fun seedCategories(categories: List<VodCategory>) {
+        if (categories.isEmpty()) return
+        cachedCategories = categories
+        if (categoryStore != null && portalFp.isNotEmpty()) {
+            runCatching { categoryStore?.saveVodCategories(portalFp, categories, nowMillis()) }
+        }
+    }
+
     /** Categories of one tab, without the portal's mixed "All" entry, in the portal's order. */
     fun categories(kind: VodKind): CatalogResult<List<VodCategory>> = when (val r = allCategories()) {
         is CatalogResult.Ok -> CatalogResult.Ok(r.value.filter { VodCategory.kindOf(it.title) == kind })
