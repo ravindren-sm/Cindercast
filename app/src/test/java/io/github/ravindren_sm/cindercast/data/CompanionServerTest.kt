@@ -531,7 +531,15 @@ class CompanionServerTest {
             assertEquals("attachment; filename=\"epg.xml.gz\"", resp.header("Content-Disposition"))
             assertEquals(5, resp.body!!.bytes().size)
         }
+        fun waitUntilDeleted(file: File, timeoutMs: Long = 2_000L) {
+            val deadline = System.currentTimeMillis() + timeoutMs
+            while (file.exists() && System.currentTimeMillis() < deadline) {
+                Thread.sleep(20)
+            }
+        }
+
         assertEquals(listOf(CatalogExportFormat.XMLTV), requestedFormats)
+        waitUntilDeleted(xmlFile)
         assertFalse("Expected temp export file to be deleted", xmlFile.exists())
         s.stop()
 
@@ -551,6 +559,7 @@ class CompanionServerTest {
             assertEquals("attachment; filename=\"snap.cindercast-catalog.gz\"", resp.header("Content-Disposition"))
             assertEquals(5, resp.body!!.bytes().size)
         }
+        waitUntilDeleted(catFile)
         assertFalse("Expected temp catalog export file to be deleted", catFile.exists())
     }
 
