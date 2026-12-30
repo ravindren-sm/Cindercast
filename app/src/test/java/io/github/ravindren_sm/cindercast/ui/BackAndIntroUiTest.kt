@@ -52,10 +52,15 @@ import io.github.ravindren_sm.cindercast.ui.components.INTRO_SPLASH_TAG
 import io.github.ravindren_sm.cindercast.ui.components.ROLLBACK_DOWNLOAD_ID
 import io.github.ravindren_sm.cindercast.ui.components.RollbackDialog
 import io.github.ravindren_sm.cindercast.ui.focus.FocusMemory
+import io.github.ravindren_sm.cindercast.data.SavedSearch
 import io.github.ravindren_sm.cindercast.ui.screens.ProfilesModel
 import io.github.ravindren_sm.cindercast.ui.screens.ProfilesScreen
+import io.github.ravindren_sm.cindercast.ui.screens.SAVED_APPLY_CATALOG_ID
+import io.github.ravindren_sm.cindercast.ui.screens.SAVED_INDEX_ACTION_ID
 import io.github.ravindren_sm.cindercast.ui.screens.SAVED_NEW_ID
+import io.github.ravindren_sm.cindercast.ui.screens.SAVED_OPEN_IN_SEARCH_ID
 import io.github.ravindren_sm.cindercast.ui.screens.SavedSearchesScreen
+import io.github.ravindren_sm.cindercast.ui.screens.savedFilterChipId
 import io.github.ravindren_sm.cindercast.ui.theme.CindercastTheme
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.Dispatcher
@@ -375,5 +380,75 @@ class BackAndIntroUiTest {
         val back = entered.goBack()!!
         assertEquals(Route.HOME, back.current.route)
         assertEquals("home-door-2", back.restoreFocusId)
+    }
+
+    @Test
+    fun savedSearchesScreenEditsFiltersInlineAndAppliesToWholeCatalog() {
+        val memory = FocusMemory()
+        val initial = SavedSearch(
+            id = "ec1",
+            name = "English Comedy",
+            genres = setOf("Comedy"),
+            languages = setOf("en"),
+        )
+        var savedSearch: SavedSearch? = null
+        var appliedSearch: SavedSearch? = null
+        var openedSearch: SavedSearch? = null
+        var enabledIndex = false
+        var backDispatcher: OnBackPressedDispatcher? = null
+        rule.setContent {
+            backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+            CindercastTheme {
+                SavedSearchesScreen(
+                    searches = listOf(initial),
+                    selectedId = initial.id,
+                    results = null,
+                    loading = false,
+                    indexReady = false,
+                    indexComplete = false,
+                    indexBuilding = false,
+                    indexPercent = 0,
+                    indexTitles = 308,
+                    portalUrl = "",
+                    memory = memory,
+                    isFavorite = { false },
+                    onSelect = {},
+                    onOpen = {},
+                    onSave = { savedSearch = it },
+                    onDelete = {},
+                    onApplyWholeCatalog = { appliedSearch = it },
+                    onOpenInSearch = { openedSearch = it },
+                    onEnableIndex = { enabledIndex = true },
+                    newId = { "new-1" },
+                )
+            }
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag(savedFilterChipId("rating")).assertIsDisplayed()
+        rule.onNodeWithTag(savedFilterChipId("genres")).assertIsDisplayed()
+        rule.onNodeWithTag(savedFilterChipId("languages")).assertIsDisplayed()
+        rule.onNodeWithTag(SAVED_APPLY_CATALOG_ID).assertIsDisplayed()
+        rule.onNodeWithTag(SAVED_OPEN_IN_SEARCH_ID).assertIsDisplayed()
+        rule.onNodeWithTag(SAVED_INDEX_ACTION_ID).assertIsDisplayed()
+
+        // Inline rating edit updates saved search + autoName immediately.
+        rule.onNodeWithTag(savedFilterChipId("rating")).performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("7").performClick()
+        rule.waitForIdle()
+        assertEquals(7.0, savedSearch?.minRating)
+        assertEquals("English Comedy 7+", savedSearch?.name)
+
+        // Close picker (if single-select doesn't auto-close) and click Apply / Open / Resume.
+        if (backDispatcher != null && rule.onAllNodesWithText("Rating of at least").fetchSemanticsNodes().isNotEmpty()) {
+            rule.runOnUiThread { backDispatcher!!.onBackPressed() }
+            rule.waitForIdle()
+        }
+        rule.onNodeWithTag(SAVED_APPLY_CATALOG_ID).performClick()
+        rule.onNodeWithTag(SAVED_OPEN_IN_SEARCH_ID).performClick()
+        rule.onNodeWithTag(SAVED_INDEX_ACTION_ID).performClick()
+        assertEquals(initial, appliedSearch)
+        assertEquals(initial, openedSearch)
+        assertTrue(enabledIndex)
     }
 }

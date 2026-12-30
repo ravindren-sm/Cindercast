@@ -57,7 +57,11 @@ class AdversarialSearchTest {
                                     json.replace(Regex(""","category_id":"[^"]*""""), "")
                                 } else json
                             }
-                            val body = """{"js":{"total_items":${matched.size},"max_page_items":14,"data":[${matched.joinToString(",")}]}}"""
+                            val page = url.queryParameter("p")?.toIntOrNull()?.coerceAtLeast(1) ?: 1
+                            val pageSize = 14
+                            val startIdx = (page - 1) * pageSize
+                            val slice = if (startIdx < matched.size) matched.subList(startIdx, minOf(startIdx + pageSize, matched.size)) else emptyList()
+                            val body = """{"js":{"total_items":${matched.size},"max_page_items":$pageSize,"data":[${slice.joinToString(",")}]}}"""
                             MockResponse().setResponseCode(200).setBody(body)
                         } else {
                             MockResponse().setResponseCode(200).setBody("""{"js":{"total_items":0,"max_page_items":14,"data":[]}}""")
@@ -225,6 +229,7 @@ class AdversarialSearchTest {
                 categories = cats,
                 nowMs = 1_000L,
             ) as CatalogResult.Ok
+            assertTrue("Expected per-category article variant search, got $vodCalls", vodCalls.any { it == "10:return of the ki" })
             assertTrue("Expected per-category fallback token search, got $vodCalls", vodCalls.any { it == "10:return" })
             assertEquals(listOf("The Lord of the Rings: The Return of the King"), res.value.movies.map { it.best.name })
         } finally {
@@ -237,5 +242,40 @@ class AdversarialSearchTest {
         assertEquals(listOf("ocean"), SearchCatalog.fallbackTokens("ocean's 11"))
         assertEquals(listOf("oceans", "eleven"), SearchCatalog.fallbackTokens("oceans eleven"))
         assertEquals(listOf("return"), SearchCatalog.fallbackTokens("return of ki"))
+    }
+
+    @Test
+    fun `phraseVariants inserts the after prepositions without duplicating existing articles`() {
+        assertEquals(listOf("return of the king"), SearchCatalog.phraseVariants("return of king"))
+        assertEquals(listOf("lord of the rings"), SearchCatalog.phraseVariants("lord of rings"))
+        assertEquals(emptyList<String>(), SearchCatalog.phraseVariants("return of the king"))
+        assertEquals(emptyList<String>(), SearchCatalog.phraseVariants("dune"))
+    }
+
+    @Test
+    fun `five versions of one movie do not suppress fallback and article variant finds LOTR behind 100 newer return movies`() {
+        val vodCalls = mutableListOf<String>()
+        val rudraVersions = listOf("HD", "FHD", "Hindi", "4K", "SD").mapIndexed { i, tag ->
+            "2" to """{"id":"rudra-$i","name":"Rudra And Return of King Makoonga ($tag)","category_id":"2","year":"2024","rating_imdb":"5.2"}"""
+        }
+        val newerReturnNoise = (1..100).map { i ->
+            "2" to """{"id":"noise-$i","name":"Return of Stranger $i","category_id":"2","year":"2026","rating_imdb":"6.0"}"""
+        }
+        val lotr = "2" to """{"id":"lotr","name":"The Lord of the Rings: The Return of the King","category_id":"2","year":"2003","rating_imdb":"9.0"}"""
+        val session = startAdversarialPortal(rudraVersions + newerReturnNoise + lotr, vodCalls = vodCalls)
+        try {
+            val catalog = SearchCatalog(session)
+            val res = catalog.search(
+                query = "return of king",
+                nowMs = 1_000L,
+            ) as CatalogResult.Ok
+            val names = res.value.movies.map { it.best.name }
+            assertTrue("Expected article-inserted variant query, got $vodCalls", vodCalls.contains("*:return of the king"))
+            assertTrue("Expected LOTR in results behind 100 newer return titles, got $names", names.contains("The Lord of the Rings: The Return of the King"))
+            assertEquals("The Lord of the Rings: The Return of the King", names.first())
+            assertTrue(names.any { it.startsWith("Rudra And Return of King Makoonga") })
+        } finally {
+            session.shutdown()
+        }
     }
 }

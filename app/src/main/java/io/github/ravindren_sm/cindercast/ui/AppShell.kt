@@ -950,16 +950,46 @@ fun AppShell(
     var savedSelectedId: String? by remember(profileId) { mutableStateOf(null) }
     var savedResults: io.github.ravindren_sm.cindercast.ui.screens.SavedResults? by remember { mutableStateOf(null) }
     var savedLoading by remember { mutableStateOf(false) }
-    LaunchedEffect(savedSelectedId, savedList, effectivePolicy, profile?.showAdultCategories) {
+    var savedLiveTick by remember { mutableIntStateOf(0) }
+    var savedRunWholeCatalog by remember { mutableStateOf(false) }
+    LaunchedEffect(savedSelectedId, savedList, savedLiveTick, connected, effectivePolicy, profile?.showAdultCategories) {
         val sel = savedList.firstOrNull { it.id == savedSelectedId }
         if (sel == null) { savedResults = null; return@LaunchedEffect }
         savedLoading = true
-        val res = withContext(Dispatchers.IO) { savedRunner.run(sel, policy = effectivePolicy) }
-        // The same rules as the browse screens: adult categories only for a profile that shows them, and the profile's rating policy.
-        val adultIds = (moviesState.categories + showsState.categories).filter { CategoryRules.isAdult(io.github.ravindren_sm.cindercast.provider.PortalText.decodeEntities(it.title)) }.mapTo(HashSet()) { it.id }
-        val items = res.items.filter { (profile?.showAdultCategories == true && !isKids || it.categoryId !in adultIds) && effectivePolicy.passes(it) }
-        savedResults = io.github.ravindren_sm.cindercast.ui.screens.SavedResults(items, if (items.size == res.items.size) res.total else items.size)
-        savedLoading = false
+        val allowAdult = !isKids && profile?.showAdultCategories == true
+        val allCats = if (connected) {
+            withContext(Dispatchers.IO) { (vodCatalog.allCategories() as? CatalogResult.Ok)?.value.orEmpty() }
+        } else emptyList()
+        val adultIds = (moviesState.categories + showsState.categories + allCats)
+            .filter { CategoryRules.isAdult(io.github.ravindren_sm.cindercast.provider.PortalText.decodeEntities(it.title)) }
+            .mapTo(HashSet()) { it.id }
+
+        fun toUiResults(res: io.github.ravindren_sm.cindercast.data.SavedSearchRunner.Result): io.github.ravindren_sm.cindercast.ui.screens.SavedResults {
+            val items = res.items.filter { (allowAdult || it.categoryId !in adultIds) && effectivePolicy.passes(it) }
+            val count = if (items.size == res.items.size) res.total else items.size
+            return io.github.ravindren_sm.cindercast.ui.screens.SavedResults(items, count, res.sourceNote)
+        }
+
+        if (savedRunWholeCatalog && connected) {
+            val liveRes = withContext(Dispatchers.IO) {
+                savedRunner.runWholeCatalog(sel, vodCatalog, policy = effectivePolicy, allowAdult = allowAdult)
+            }
+            savedResults = toUiResults(liveRes)
+            savedLoading = false
+        } else {
+            val localRes = withContext(Dispatchers.IO) { savedRunner.run(sel, policy = effectivePolicy, categories = allCats) }
+            val localUi = toUiResults(localRes)
+            savedResults = localUi
+            if (localUi.items.isEmpty() && !indexer.status.complete && connected) {
+                // Brief pause cancels cleanly while stepping through the saved list; then populate from live portal categories.
+                delay(400)
+                val liveRes = withContext(Dispatchers.IO) {
+                    savedRunner.runWholeCatalog(sel, vodCatalog, policy = effectivePolicy, allowAdult = allowAdult)
+                }
+                savedResults = toUiResults(liveRes)
+            }
+            savedLoading = false
+        }
     }
     var indexTick by remember { mutableIntStateOf(0) }
     // The profile's content filter (rating floor), kept per profile on the device, and the on-device copy of the catalog.
@@ -1996,12 +2026,28 @@ fun AppShell(
                 )
             } } else if (stack.current.route == Route.SAVED) { ScreenPart {
                 io.github.ravindren_sm.cindercast.ui.screens.SavedSearchesScreen(
-                    searches = savedList, selectedId = savedSelectedId, results = savedResults, loading = savedLoading,
-                    indexReady = indexer.status.titles > 0, portalUrl = portalUrl, memory = memory, isFavorite = favorites::isVod,
-                    onSelect = { savedSelectedId = it.id },
+                    searches = savedList,
+                    selectedId = savedSelectedId,
+                    results = savedResults,
+                    loading = savedLoading,
+                    indexReady = indexer.status.titles > 0,
+                    indexComplete = indexer.status.complete,
+                    indexBuilding = indexer.status.enabled && !indexer.status.complete,
+                    indexPercent = indexer.status.percent,
+                    indexTitles = indexer.status.titles,
+                    portalUrl = portalUrl,
+                    memory = memory,
+                    isFavorite = favorites::isVod,
+                    onSelect = { savedRunWholeCatalog = false; savedSelectedId = it.id },
                     onOpen = { item -> openLeanTitle(item, emptyList()) },
                     onSave = { s -> savedList = savedStore.save(profileId, s); savedSelectedId = s.id },
                     onDelete = { s -> savedList = savedStore.delete(profileId, s.id); if (savedSelectedId == s.id) savedSelectedId = null },
+                    onApplyWholeCatalog = { s -> savedSelectedId = s.id; savedRunWholeCatalog = true; savedLiveTick++ },
+                    onOpenInSearch = { s ->
+                        searchState.filters = s.toSearchFilters()
+                        stack = stack.switchToTab(Route.SEARCH, memory.focusedId)
+                    },
+                    onEnableIndex = { indexer.enable(); indexTick++ },
                     newId = savedStore::newId,
                 )
             } } else if (stack.current.route == Route.LIVE_TV) { ScreenPart {

@@ -186,7 +186,7 @@ class SearchSpeedupsTest {
             val catalog = SearchCatalog(session)
             val res = catalog.search("return of ki", nowMs = 1_000L) as CatalogResult.Ok
             val names = res.value.movies.map { it.best.name }
-            assertEquals(listOf("return of ki", "return"), vodCalls)
+            assertEquals(listOf("return of ki", "return of the ki", "return"), vodCalls)
             assertTrue("Expected LOTR in results, got $names", names.contains("The Lord of the Rings: The Return of the King"))
             assertTrue("Expected Rudra in results, got $names", names.contains("Rudra And Return of King Makoona"))
             assertEquals(2, names.size) // unrelated "Return to Oz" / "Point of No Return" filtered out

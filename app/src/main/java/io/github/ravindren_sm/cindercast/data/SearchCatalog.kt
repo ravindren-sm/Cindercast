@@ -41,6 +41,7 @@ object SearchRanking {
 
     private val WHITESPACE_REGEX = Regex("\\s+")
     private val TRAILING_TAG_REGEX = Regex("\\s*[(\\[][^)\\]]*[)\\]]\\s*$")
+    private val SUBTITLE_SPLIT_REGEX = Regex("[:\\-–|]\\s*(.+)$")
     private val DIACRITICS_REGEX = Regex("\\p{M}+")
     private val APOSTROPHE_REGEX = Regex("['’]")
     private val NON_ALNUM_REGEX = Regex("[^\\p{L}\\p{N}]+")
@@ -97,11 +98,15 @@ object SearchRanking {
             val foldedName = foldForMatch(item.name)
             val foldedBare = foldForMatch(bare)
             val nameNoArticles = if (qNoArticles.isNotEmpty()) stripArticles(foldedName) else ""
+            val subtitleAfterSep = SUBTITLE_SPLIT_REGEX.find(name)?.groupValues?.getOrNull(1)
+                ?.let { stripArticles(foldForMatch(it)) }.orEmpty()
+            val matchesArticleSubtitle = qNoArticles.isNotEmpty() && subtitleAfterSep.startsWith(qNoArticles)
             val titleScore = when {
                 name == q || bare == q || (qFolded.isNotEmpty() && (foldedName == qFolded || foldedBare == qFolded)) -> 100.0
                 name.startsWith(q) || (qFolded.isNotEmpty() && foldedName.startsWith(qFolded)) -> 85.0
                 (subtitleRegex != null && subtitleRegex.containsMatchIn(name)) ||
-                    (foldedSubtitleRegex != null && foldedSubtitleRegex.containsMatchIn(name)) -> 80.0
+                    (foldedSubtitleRegex != null && foldedSubtitleRegex.containsMatchIn(name)) ||
+                    matchesArticleSubtitle -> 80.0
                 q.isNotEmpty() && startsAWord(name, q) -> 55.0
                 qFolded.isNotEmpty() && startsAWord(foldedName, qFolded) -> 55.0
                 qNoArticles.isNotEmpty() && startsAWord(nameNoArticles, qNoArticles) -> 55.0
@@ -417,26 +422,37 @@ class SearchCatalog(
 
         /**
          * Many Stalker portals evaluate `search` as a literal SQL substring (`LIKE '%a b c%'`), so a multi-word query like
-         * "return of ki" misses "Return of the King". When a literal search returns too few matching titles, query up to two
-         * distinctive tokens instead and let [SearchRanking.explains] enforce that every original word appears.
+         * "return of king" misses "Return of the King". Counts **distinct merged titles** (so 5 quality/language versions of
+         * one movie do not suppress fallback!), tries article-inserted phrase variants first ("return of the king" hits page 1
+         * even on huge newest-first portals), and finally falls back to distinctive single tokens.
          */
         fun runMultiWordFallbackIfNeeded() {
+            val variants = phraseVariants(q)
             val tokens = fallbackTokens(q)
-            if (tokens.isEmpty()) return
-            val explainedIds = titles.filter { SearchRanking.explains(it, q) }.mapTo(HashSet()) { it.id }
-            if (explainedIds.size >= MULTI_WORD_FALLBACK_THRESHOLD) return
+            if (variants.isEmpty() && tokens.isEmpty()) return
+            fun distinctExplainedCount(): Int = TitleMerge.group(titles.filter { SearchRanking.explains(it, q) }).size
+            if (distinctExplainedCount() >= MULTI_WORD_FALLBACK_THRESHOLD) return
+            for (variant in variants) {
+                if (distinctExplainedCount() >= MULTI_WORD_FALLBACK_THRESHOLD) break
+                val res = read(
+                    "*",
+                    PHRASE_VARIANT_PAGES,
+                    searchText = variant,
+                    stopWhen = { distinctExplainedCount() >= EARLY_STOP_MATCHES },
+                )
+                if (res == null) return
+                SearchHooks.event("vod path=phrase-variant len=${variant.length} distinct=${distinctExplainedCount()}")
+            }
             for (token in tokens) {
-                if (explainedIds.size >= MULTI_WORD_FALLBACK_THRESHOLD) break
+                if (distinctExplainedCount() >= MULTI_WORD_FALLBACK_THRESHOLD) break
                 val res = read(
                     "*",
                     MULTI_WORD_FALLBACK_PAGES,
                     searchText = token,
-                    stopWhen = { explainedIds.size >= EARLY_STOP_MATCHES },
-                ) { item ->
-                    if (SearchRanking.explains(item, q)) explainedIds.add(item.id)
-                }
+                    stopWhen = { distinctExplainedCount() >= EARLY_STOP_MATCHES },
+                )
                 if (res == null) break
-                SearchHooks.event("vod path=multi-word-fallback tokenLen=${token.length} explained=${explainedIds.size}")
+                SearchHooks.event("vod path=multi-word-fallback tokenLen=${token.length} distinct=${distinctExplainedCount()}")
             }
         }
 
@@ -492,12 +508,17 @@ class SearchCatalog(
                         val seeded = if (mergeLocalWithPortal && !localRaw.isNullOrEmpty()) localRaw else emptyList()
                         titles.clear()
                         titles += seeded
+                        val primaryVariant = phraseVariants(q).firstOrNull()
                         val primaryFallback = fallbackTokens(q).firstOrNull()
+                        fun distinctCatExplainedCount(): Int = TitleMerge.group(titles.filter { SearchRanking.explains(it, q) }).size
                         for (category in plan.ids.take(PER_CATEGORY_CAP)) {
                             if (!policy.passesCategory(category)) continue
                             val mentionsSubs = category in subsCategories
                             if (read(category, 1) { if (mentionsSubs) hinted += it.id } == null) return CatalogResult.Failed(LiveCatalog.NOT_CONNECTED)
-                            if (primaryFallback != null && titles.count { SearchRanking.explains(it, q) } < MULTI_WORD_FALLBACK_THRESHOLD) {
+                            if (primaryVariant != null && distinctCatExplainedCount() < MULTI_WORD_FALLBACK_THRESHOLD) {
+                                if (read(category, 1, searchText = primaryVariant) { if (mentionsSubs) hinted += it.id } == null) return CatalogResult.Failed(LiveCatalog.NOT_CONNECTED)
+                            }
+                            if (primaryFallback != null && distinctCatExplainedCount() < MULTI_WORD_FALLBACK_THRESHOLD) {
                                 if (read(category, 1, searchText = primaryFallback) { if (mentionsSubs) hinted += it.id } == null) return CatalogResult.Failed(LiveCatalog.NOT_CONNECTED)
                             }
                         }
@@ -628,15 +649,36 @@ class SearchCatalog(
         const val GLOBAL_PAGES = 3
         private const val EARLY_STOP_MATCHES = 12
         private const val MULTI_WORD_FALLBACK_THRESHOLD = 5
+        private const val PHRASE_VARIANT_PAGES = 3
         private const val MULTI_WORD_FALLBACK_PAGES = 5
         private const val CHANNELS_RETRY_NANOS = 5 * 60 * 1_000_000_000L
         private const val PER_CATEGORY_CAP = 4
         private const val MAX_CACHE_ENTRIES = 20
         private const val CACHE_TTL_MS = 5 * 60_000L
+        private val ARTICLE_PREPOSITIONS = setOf("of", "in", "to", "for", "on", "at", "into", "from", "by", "under", "over", "behind")
+        private val ARTICLES = setOf("the", "a", "an")
         private val PORTAL_STOPWORDS = setOf(
             "the", "of", "and", "in", "a", "an", "to", "for", "on", "at", "by", "with",
             "from", "as", "is", "it", "or", "vs", "de", "la", "el",
         )
+
+        /**
+         * Generates up to two article-inserted phrase variants for literal-substring portals (e.g. `"return of king"` ->
+         * `["return of the king"]`, `"lord of rings"` -> `["lord of the rings"]`).
+         */
+        internal fun phraseVariants(query: String): List<String> {
+            val norm = SearchRanking.normalize(query)
+            val words = norm.split(' ').filter { it.isNotEmpty() }
+            if (words.size < 2) return emptyList()
+            val out = LinkedHashSet<String>()
+            for (i in 0 until words.lastIndex) {
+                if (words[i] in ARTICLE_PREPOSITIONS && words[i + 1] !in ARTICLES) {
+                    val variant = (words.subList(0, i + 1) + "the" + words.subList(i + 1, words.size)).joinToString(" ")
+                    if (variant != norm) out += variant
+                }
+            }
+            return out.take(2)
+        }
 
         /**
          * Returns up to two distinctive search tokens (longest first, tie-broken by original order) for multi-word portal

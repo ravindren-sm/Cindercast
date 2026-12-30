@@ -98,4 +98,24 @@ class SavedSearchFromFiltersTest {
         assertEquals(false, dropsCategoriesOrSubtitles(SearchFilters(genres = setOf("Comedy"))))
         assertEquals(null, SavedLanguages.codeOf("Klingon"))
     }
+
+    @Test fun toSearchFiltersMapsLanguageCodesGenresRatingYearScopeAndSort() {
+        val saved = SavedSearch(
+            id = "s1",
+            name = "English Comedy",
+            genres = setOf("Comedy"),
+            languages = setOf("en", "hi"),
+            minRating = 7.0,
+            yearFrom = 2015,
+            kind = SavedKind.MOVIES,
+            sort = BrowseSort.YEAR,
+        )
+        val f = saved.toSearchFilters()
+        assertEquals(setOf("English", "Hindi"), f.languages)
+        assertEquals(setOf("Comedy"), f.genres)
+        assertEquals(7.0, f.minRating)
+        assertEquals(2015, f.yearFrom)
+        assertEquals(SearchScope.MOVIES, f.scope)
+        assertEquals(SearchSort.NEWEST, f.sort)
+    }
 }

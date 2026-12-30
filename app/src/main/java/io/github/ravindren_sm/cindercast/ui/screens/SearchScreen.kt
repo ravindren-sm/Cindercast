@@ -29,7 +29,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import io.github.ravindren_sm.cindercast.ui.focus.keepHorizontalFocus
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
 import io.github.ravindren_sm.cindercast.data.PosterUrl
 import io.github.ravindren_sm.cindercast.data.IndexStatus
@@ -400,15 +402,34 @@ private fun PosterRow(
                         if (g.versions.any(isFavorite)) OsHeartIcon(tint = Tokens.StatusError, size = 18.dp, modifier = Modifier.align(Alignment.TopStart).padding(Spacing.S1))
                         // Merged entries: say how many versions there are and highlight quality/language differences.
                         if (g.count > 1) {
-                            val tags = g.versions.mapNotNull { ver ->
+                            val tag = g.versions.mapNotNull { ver ->
                                 Regex("(?i)\\b(4K|UHD|FHD|1080p|HD|720p|Hindi|English|Tamil|Telugu|Subbed)\\b").find(ver.name)?.value?.uppercase()
-                            }.distinct().take(2).joinToString(" · ")
-                            val label = if (tags.isNotEmpty()) "${g.count} versions · $tags" else "${g.count} versions"
-                            Text(label, style = Tokens.Body, color = Tokens.TextPrimary, maxLines = 1,
-                                modifier = Modifier.align(Alignment.BottomEnd).padding(Spacing.S1).background(Tokens.BgCanvas.copy(alpha = 0.85f), androidx.compose.foundation.shape.RoundedCornerShape(6.dp)).padding(horizontal = Spacing.S1, vertical = 2.dp))
+                            }.distinct().firstOrNull()
+                            val label = if (!tag.isNullOrEmpty()) "${g.count} versions · $tag" else "${g.count} versions"
+                            Text(
+                                text = label,
+                                style = Tokens.Body.copy(fontSize = 14.sp, lineHeight = 16.sp),
+                                color = Tokens.TextPrimary,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(Spacing.S1)
+                                    .background(Tokens.BgCanvas.copy(alpha = 0.85f), androidx.compose.foundation.shape.RoundedCornerShape(6.dp))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
                         }
                     }
-                    Text(PortalText.decodeEntities(v.name), style = Tokens.Body, color = Tokens.TextPrimary, maxLines = 1, modifier = Modifier.padding(Spacing.S1))
+                    Text(
+                        text = PortalText.decodeEntities(v.name),
+                        style = Tokens.Body.copy(fontSize = 18.sp, lineHeight = 22.sp),
+                        color = Tokens.TextPrimary,
+                        minLines = 2,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(Spacing.S1),
+                    )
                     // Say why a title whose name lacks the text was found (for example a cast member's name).
                     // The line is always there (blank when the name shows the match) so every card in the row has the same
                     // height; a taller card would count as "below" its neighbours and catch Down on the bottom row.

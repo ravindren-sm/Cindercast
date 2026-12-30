@@ -250,4 +250,59 @@ class PartBLocalFirstTest {
         assertEquals(900_000L, TitleIndexer.backoffDelayMillis(3))
         assertEquals(900_000L, TitleIndexer.backoffDelayMillis(9))
     }
+
+    @Test
+    fun savedSearchRunnerMatchesCategoryLanguageWithoutTmdbTagsAndRunsWholeCatalog() = runBlocking {
+        val runner = SavedSearchRunner(db.catalogIndex())
+        val cats = listOf(VodCategory("10", "EN | ENGLISH MOVIES"), VodCategory("20", "HINDI COMEDY"))
+        val untaggedEnglish = io.github.ravindren_sm.cindercast.profiles.db.CatalogTitleEntity(
+            kind = "MOVIE",
+            id = "e1",
+            categoryId = "10",
+            name = "Super Good Film",
+            nameKey = "super good film",
+            year = "2022",
+            genres = "Comedy",
+            imdbRating = 7.6,
+            kinopoiskRating = null,
+            age = null,
+            posterUri = null,
+            cmd = "/m/e1",
+            ord = 1,
+        )
+        val untaggedHindi = untaggedEnglish.copy(id = "h1", categoryId = "20", name = "Hindi Film", nameKey = "hindi film", imdbRating = 8.4)
+        db.catalogIndex().putTitles(listOf(untaggedEnglish, untaggedHindi))
+
+        val localRes = runner.run(
+            SavedSearch("1", "English 7+", languages = setOf("en"), minRating = 7.0),
+            categories = cats,
+        )
+        assertEquals(listOf("e1"), localRes.items.map { it.id })
+        assertTrue(localRes.sourceNote?.contains("category", ignoreCase = true) == true)
+
+        // Now test runWholeCatalog with an empty local index against a live mock portal.
+        db.catalogIndex().clearTitles()
+        val session = createSession { u ->
+            when {
+                "type=vod" in u && "action=get_categories" in u ->
+                    """{"js":[{"id":"10","title":"EN | COMEDY MOVIES"},{"id":"20","title":"HINDI COMEDY"}]}"""
+                "type=vod" in u && "category=10" in u ->
+                    """{"js":{"total_items":"2","max_page_items":"14","data":[{"id":"c1","name":"Great Comedy","genres":"Comedy","rating_imdb":"7.5","year":"2023","cmd":"/m/c1"},{"id":"c2","name":"Weak Comedy","genres":"Comedy","rating_imdb":"5.0","year":"2023","cmd":"/m/c2"}]}}"""
+                "type=vod" in u && "category=20" in u ->
+                    """{"js":{"total_items":"1","max_page_items":"14","data":[{"id":"h2","name":"Hindi Hit","genres":"Comedy","rating_imdb":"8.2","year":"2023","cmd":"/m/h2"}]}}"""
+                else -> """{"js":{"total_items":"0","max_page_items":"14","data":[]}}"""
+            }
+        }
+        try {
+            val catalog = VodCatalog(session)
+            val liveRes = runner.runWholeCatalog(
+                SavedSearch("2", "English Comedy 6+", genres = setOf("Comedy"), languages = setOf("en"), minRating = 6.0),
+                vodCatalog = catalog,
+            )
+            assertEquals(listOf("c1"), liveRes.items.map { it.id })
+            assertTrue(liveRes.sourceNote?.startsWith("Whole catalog") == true)
+        } finally {
+            session.shutdown()
+        }
+    }
 }

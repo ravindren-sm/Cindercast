@@ -371,3 +371,33 @@ fun OsAudioWaveIcon(
         drawLine(tint, Offset(w * 0.76f, h * 0.32f), Offset(w * 0.76f, h * 0.68f), stroke, StrokeCap.Round)
     }
 }
+
+/** Crisp opposing-arrows icon for switching household profiles without clipping text in the collapsed rail. */
+@Composable
+fun OsSwitchProfileIcon(
+    tint: Color,
+    modifier: Modifier = Modifier,
+    size: Dp = 20.dp,
+) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val stroke = Stroke(width = (w * 0.095f).coerceAtLeast(1.8f), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val top = Path().apply {
+            moveTo(w * 0.16f, h * 0.36f)
+            lineTo(w * 0.82f, h * 0.36f)
+            moveTo(w * 0.62f, h * 0.16f)
+            lineTo(w * 0.82f, h * 0.36f)
+            lineTo(w * 0.62f, h * 0.52f)
+        }
+        val bottom = Path().apply {
+            moveTo(w * 0.84f, h * 0.66f)
+            lineTo(w * 0.18f, h * 0.66f)
+            moveTo(w * 0.38f, h * 0.48f)
+            lineTo(w * 0.18f, h * 0.66f)
+            lineTo(w * 0.38f, h * 0.84f)
+        }
+        drawPath(top, tint, style = stroke)
+        drawPath(bottom, tint, style = stroke)
+    }
+}

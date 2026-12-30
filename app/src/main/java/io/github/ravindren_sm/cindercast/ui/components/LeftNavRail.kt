@@ -34,7 +34,10 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -246,14 +249,21 @@ private fun ProfileRailBlock(
                     onSelect = onSwitchProfile,
                     modifier = Modifier.fillMaxWidth(),
                 ) { focused ->
-                    Text(
-                        text = "Switch profile",
-                        style = Tokens.Body.copy(fontSize = 20.sp, lineHeight = 24.sp),
-                        color = if (focused) Tokens.TextPrimary else Tokens.TextSecondary,
-                        maxLines = 1,
-                        softWrap = false,
+                    val tint = if (focused) Tokens.TextPrimary else Tokens.TextSecondary
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.S1),
                         modifier = Modifier.padding(horizontal = Spacing.S2, vertical = 6.dp),
-                    )
+                    ) {
+                        OsSwitchProfileIcon(tint = tint, size = 18.dp)
+                        Text(
+                            text = "Switch profile",
+                            style = Tokens.Body.copy(fontSize = 20.sp, lineHeight = 24.sp),
+                            color = tint,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
                 }
             }
         }
@@ -279,10 +289,12 @@ private fun ProfileRailBlock(
             }
             Text(
                 text = profile.name,
-                style = Tokens.Body.copy(fontSize = 16.sp, lineHeight = 20.sp),
+                style = Tokens.Body.copy(fontSize = 15.sp, lineHeight = 18.sp),
                 color = Tokens.TextPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
             )
             if (onSwitchProfile != null) {
                 OsFocusable(
@@ -291,14 +303,17 @@ private fun ProfileRailBlock(
                     variant = FocusVariant.BUTTON,
                     onSelect = onSwitchProfile,
                 ) { focused ->
-                    Text(
-                        text = "Switch",
-                        style = Tokens.Body.copy(fontSize = 15.sp, lineHeight = 18.sp),
-                        color = if (focused) Tokens.TextPrimary else Tokens.TextSecondary,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .semantics { contentDescription = "Switch profile" },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        OsSwitchProfileIcon(
+                            tint = if (focused) Tokens.TextPrimary else Tokens.TextSecondary,
+                            size = 20.dp,
+                        )
+                    }
                 }
             }
         }

@@ -448,7 +448,13 @@ class LivingRoomRefreshTest {
         }
 
         rule.onNodeWithText("Sriram").assertIsDisplayed()
-        rule.onNodeWithText("Switch").assertIsDisplayed()
+        val collapsedRailBounds = rule.onNodeWithTag(LEFT_NAV_RAIL_TAG).getUnclippedBoundsInRoot()
+        val collapsedSwitchBounds = rule.onNodeWithTag(NAV_SWITCH_PROFILE_ID).getUnclippedBoundsInRoot()
+        assertTrue(
+            "Collapsed Switch icon overflows rail: switch=$collapsedSwitchBounds rail=$collapsedRailBounds",
+            collapsedSwitchBounds.left >= collapsedRailBounds.left && collapsedSwitchBounds.right <= collapsedRailBounds.right,
+        )
+        rule.onNodeWithTag(NAV_SWITCH_PROFILE_ID).assertIsDisplayed()
         rule.onNodeWithTag(NAV_SWITCH_PROFILE_ID).performClick()
         rule.waitUntil(3_000) {
             rule.onNodeWithTag(LEFT_NAV_RAIL_TAG).getUnclippedBoundsInRoot().run { (right - left).value } > 200f
@@ -456,8 +462,12 @@ class LivingRoomRefreshTest {
         rule.waitForIdle()
         assertEquals(1, switchClicked)
         rule.onNodeWithText("Sriram").assertIsDisplayed()
+        val expandedRailBounds = rule.onNodeWithTag(LEFT_NAV_RAIL_TAG).getUnclippedBoundsInRoot()
         val btnBounds = rule.onNodeWithText("Switch profile").getUnclippedBoundsInRoot()
-        assertTrue("Switch profile clipped or hidden: bounds=$btnBounds", (btnBounds.right - btnBounds.left).value > 0f)
+        assertTrue(
+            "Switch profile clipped or hidden: bounds=$btnBounds rail=$expandedRailBounds",
+            (btnBounds.right - btnBounds.left).value > 0f && btnBounds.right <= expandedRailBounds.right,
+        )
         rule.onNodeWithText("Switch profile").assertIsDisplayed()
     }
 
